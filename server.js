@@ -1,0 +1,368 @@
+const connections = new Map();
+const players = new Map();
+const playersById = new Map();
+let nextPlayerId = 1;
+
+const RELAY_TYPES = new Set([
+  'glass', 'door', 'splash', 'piece', 'cut', 'gore', 'grab', 'drop',
+  'rip', 'tear', 'hit', 'challenge', 'morph', 'powers', 'mako', 'makoCaught',
+  'cave', 'm32', 'stain', 'toolDrop', 'toolTake', 'knifeTake', 'doorBlow', 'mon'
+]);
+const clampText = (value, max, room) => room.censor(String(value ?? '')).trim().slice(0, max);
+function censorChatBypass(value) {
+  const text = String(value ?? '');
+  const compact = text.normalize('NFKD').toLowerCase().replace(/[0]/g, 'o').replace(/[1!|]/g, 'i').replace(/[3]/g, 'e').replace(/[4@]/g, 'a').replace(/[5$]/g, 's').replace(/[7+]/g, 't').replace(/[^a-z]/g, '');
+  return /goon|fack|fuc?k/.test(compact) ? text.replace(/[^\s]/g, '*') : text;
+}
+const colorValue = value => /^#[0-9a-f]{6}$/i.test(String(value ?? '')) ? String(value).toLowerCase() : '#aaf0ff';
+function playerName(conn, raw, room) {
+  const proposed = clampText(raw || conn?.username || 'Gilla', 24, room) || 'Gilla';
+  const official = String(conn?.username || '').trim();
+  return /^APE[\s_-]*\d{3}$/i.test(proposed) && official && !/^(anonymous|guest)$/i.test(official)
+    ? official.slice(0, 24) || proposed : proposed;
+}
+function roomCode(value) {
+  const clean = String(value ?? '').trim().toUpperCase().replace(/[^A-Z0-9_-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 28);
+  return clean || 'PUBLIC';
+}
+const topicFor = code => 'gilla:' + code.toLowerCase();
+function playerTitle(conn) {
+  if (String(conn?.username || '').toLowerCase() === 'sasukevr') return 'ADMIN';
+  if (conn?.isOwner) return 'OWNER';
+  return String(conn?.username || '').toLowerCase() === 'dankyyt' ? 'OWNERS FRIEND' : '';
+}
+function publicPlayer(p) {
+  return { id: p.id, name: p.name, color: p.color, lv: p.lv, cos: p.cos, muted: p.muted, morph: p.morph, inv: p.inv, giant: p.giant, mon: p.mon, title: playerTitle(p.conn) };
+}
+function roomPlayers(code, exceptConnId) {
+  return [...players.values()].filter(p => p.room === code && p.connId !== exceptConnId);
+}
+const modeRooms = new Map();
+function getModeRoom(code) {
+  if (!modeRooms.has(code)) modeRooms.set(code, {
+    monster: { phase: 0, map: -1, round: 0, votesBy: {}, members: {}, enough: false, monster: 0, players: {}, winner: 0, turns: [], voteEndsAt: 0, phaseEndsAt: 0, huntEndsAt: 0, overEndsAt: 0, voteLastBroadcast: 0 },
+    splash: { phase: 0, map: -1, round: 0, starts: 0, votesBy: {}, members: {}, states: {}, spots: [], layouts: 0, sink: {}, voteEndsAt: 0, phaseEndsAt: 0, huntEndsAt: 0, overEndsAt: 0, voteLastBroadcast: 0 },
+  });
+  return modeRooms.get(code);
+}
+function modeParticipants(code, kind) {
+  const state = getModeRoom(code)[kind], here = roomPlayers(code), active = new Set(here.map(p => p.id));
+  for (const id of Object.keys(state.members)) if (!active.has(+id)) delete state.members[id];
+  for (const id of Object.keys(state.votesBy)) if (!active.has(+id)) delete state.votesBy[id];
+  return here.filter(p => state.members[p.id]).map(p => p.id);
+}
+function modeMessage(code, kind) {
+  const roomPlayersHere = roomPlayers(code), participants = modeParticipants(code, kind), active = new Set(roomPlayersHere.map(p => p.id)), state = getModeRoom(code)[kind], now = Date.now();
+  for (const id of Object.keys(state.votesBy)) if (!active.has(+id)) delete state.votesBy[id];
+  const votes = [0, 0, 0];
+  for (const selected of Object.values(state.votesBy)) if (Number.isInteger(selected) && selected >= 0 && selected < votes.length) votes[selected]++;
+  return { t: 'mode', m: kind, ...state, sink: kind === 'splash' ? Object.fromEntries(Object.entries(state.sink || {}).map(([i, at]) => [i, Math.max(0, now - at)])) : undefined, votes, votesBy: { ...state.votesBy }, enough: kind === 'monster' ? participants.length >= 2 : participants.length >= 1, who: roomPlayersHere.map(p => p.id),
+    voteLeft: state.phase === 0 && state.voteEndsAt ? Math.max(1, state.voteEndsAt - now) : 0,
+    huntLeft: state.huntEndsAt ? Math.max(1, state.huntEndsAt - now) : 0,
+    overLeft: state.overEndsAt ? Math.max(1, state.overEndsAt - now) : 0,
+    phaseLeft: state.phaseEndsAt ? Math.max(1, state.phaseEndsAt - now) : 0 };
+}
+function bestMap(state) {
+  const votes = [0, 0, 0];
+  for (const selected of Object.values(state.votesBy)) if (Number.isInteger(selected) && selected >= 0 && selected < 3) votes[selected]++;
+  const high = Math.max(...votes), tied = votes.map((v, i) => v === high ? i : -1).filter(i => i >= 0);
+  return tied[Math.floor(Math.random() * tied.length)] ?? 0;
+}
+function resetMode(state, keepRound = false) {
+  Object.assign(state, { phase: 0, map: -1, round: keepRound ? state.round : 0, winner: 0, monster: 0, players: {}, states: {}, members: {}, votesBy: {}, voteEndsAt: 0, phaseEndsAt: 0, huntEndsAt: 0, overEndsAt: 0, voteLastBroadcast: 0 });
+}
+function startMode(code, kind, now) {
+  const state = getModeRoom(code)[kind], roster = modeParticipants(code, kind).sort((a, b) => a - b);
+  if (kind === 'monster' && roster.length < 2) { state.voteEndsAt = 0; state.voteLastBroadcast = 0; return false; }
+  state.map = bestMap(state); state.votesBy = {}; state.winner = 0;
+  if (kind === 'splash') { state.layouts = (state.layouts || 0) + 1; state.spots = []; state.sink = {}; }
+  if (kind === 'monster') {
+    state.phase = 1; state.round = (state.round || 0) + 1; state.monster = roster[Math.floor(Math.random() * roster.length)];
+    state.players = Object.fromEntries(roster.map(id => [id, id === state.monster ? 3 : 1]));
+    state.huntEndsAt = now + 120000; state.overEndsAt = 0; state.phaseEndsAt = 0; state.voteEndsAt = 0;
+  } else {
+    state.phase = 1; state.round = 1; state.starts = (state.starts || 0) + 1;
+    state.states = Object.fromEntries(roster.map(id => [id, 1]));
+    state.phaseEndsAt = now + 5000; state.huntEndsAt = state.overEndsAt = state.voteEndsAt = 0;
+  }
+  return true;
+}
+function advanceSplashRound(state, now) {
+  const survivors = Object.keys(state.states).filter(id => state.states[id] === 2);
+  if (survivors.length && state.round < 7) {
+    state.round++; state.starts = (state.starts || 0) + 1; state.sink = {};
+    state.states = Object.fromEntries(survivors.map(id => [id, 1])); state.phase = 1; state.phaseEndsAt = now + 5000;
+  } else { state.phase = 4; state.phaseEndsAt = now + 10000; }
+}
+function finishMonster(code, winner, now) {
+  const state = getModeRoom(code).monster;
+  if (state.phase !== 1) return;
+  state.phase = 2; state.winner = winner; state.huntEndsAt = 0; state.overEndsAt = now + 10000;
+}
+function publishModes(code, realtimeRoom) {
+  const count = roomPlayers(code).length;
+  if (!count) { modeRooms.delete(code); return; }
+  const now = Date.now(), modes = getModeRoom(code);
+  for (const kind of ['monster', 'splash']) {
+    const state = modes[kind];
+    const eligible = modeParticipants(code, kind).length, enough = kind === 'monster' ? eligible >= 2 : eligible >= 1;
+    if (state.phase === 0 && enough && !state.voteEndsAt) { state.voteEndsAt = now + 20000; state.voteLastBroadcast = 0; }
+    else if (state.phase === 0 && !enough) { state.voteEndsAt = 0; state.voteLastBroadcast = 0; }
+    realtimeRoom.publish(topicFor(code), modeMessage(code, kind));
+  }
+}
+function tickModes(code, realtimeRoom, now) {
+  const modes = getModeRoom(code), count = roomPlayers(code).length;
+  if (!count) { modeRooms.delete(code); return; }
+  for (const kind of ['monster', 'splash']) {
+    const s = modes[kind]; let changed = false;
+    if (s.phase === 0) {
+      const eligible = modeParticipants(code, kind).length, enough = kind === 'monster' ? eligible >= 2 : eligible >= 1;
+      if (!enough && s.voteEndsAt) { s.voteEndsAt = 0; s.voteLastBroadcast = 0; changed = true; }
+      else if (enough && !s.voteEndsAt) { s.voteEndsAt = now + 20000; s.voteLastBroadcast = 0; changed = true; }
+      if (enough && s.voteEndsAt && now >= s.voteEndsAt) { startMode(code, kind, now); changed = true; }
+    } else if (kind === 'monster' && s.phase === 1 && s.huntEndsAt && now >= s.huntEndsAt) { finishMonster(code, 2, now); changed = true; }
+    else if (kind === 'monster' && s.phase === 2 && s.overEndsAt && now >= s.overEndsAt) { resetMode(s, true); changed = true; }
+    else if (kind === 'splash' && s.phase === 1 && s.phaseEndsAt && now >= s.phaseEndsAt) {
+      s.phase = 2; s.phaseEndsAt = now + Math.max(40, 90 - 10 * Math.max(s.round - 1, 0)) * 1000; changed = true;
+    } else if (kind === 'splash' && s.phase === 2 && s.phaseEndsAt && now >= s.phaseEndsAt) {
+      for (const id of Object.keys(s.states)) if (s.states[id] === 1) s.states[id] = 3;
+      s.phase = 3; s.phaseEndsAt = now + 5000; changed = true;
+    } else if (kind === 'splash' && s.phase === 3 && s.phaseEndsAt && now >= s.phaseEndsAt) {
+      advanceSplashRound(s, now);
+      changed = true;
+    } else if (kind === 'splash' && s.phase === 4 && s.phaseEndsAt && now >= s.phaseEndsAt) { resetMode(s); changed = true; }
+    if (changed || (s.phase === 0 && s.voteEndsAt && now - s.voteLastBroadcast >= 1000)) {
+      s.voteLastBroadcast = now;
+      realtimeRoom.publish(topicFor(code), modeMessage(code, kind));
+    }
+  }
+}
+function presence(room) {
+  const counts = new Map();
+  for (const p of players.values()) if (p.room === 'PUBLIC') counts.set(p.room, (counts.get(p.room) || 0) + 1);
+  const rooms = [...counts].map(([name, count]) => [name, count]).sort((a, b) => b[1] - a[1]);
+  return { t: 'pong', online: players.size, rooms, max: 10 };
+}
+function validState(s) {
+  if (!s || typeof s !== 'object') return false;
+  for (const key of ['h', 'l', 'r']) {
+    const v = s[key];
+    if (!Array.isArray(v) || v.length !== 7 || !v.every(n => Number.isFinite(n) && Math.abs(n) <= 10000)) return false;
+  }
+  return true;
+}
+function sendWelcome(conn, p) {
+  const peers = roomPlayers(p.room, conn.id).map(peer => ({ ...publicPlayer(peer), s: peer.lastState || null, dead: !!peer.lastDeath, lastDeath: peer.lastDeath || null }));
+  conn.send({ t: 'welcome', id: p.id, room: p.room, name: p.name, isPublic: p.room === 'PUBLIC', title: playerTitle(conn), peers });
+  conn.send(presence());
+}
+function joinPlayer(conn, input, room) {
+  const old = players.get(conn.id);
+  const code = roomCode(input.room ?? old?.room);
+  if ((!old || old.room !== code) && roomPlayers(code, conn.id).length >= 10) {
+    conn.send({ t: 'error', msg: 'ROOM FULL' });
+    conn.close(4001, 'Room full');
+    return;
+  }
+  const oldTopic = old?.topic, oldRoom = old?.room;
+  const topic = topicFor(code);
+  if (old && old.room !== code) {
+    room.publish(old.topic, { t: 'leave', id: old.id }, { except: [conn.id] });
+    conn.unsubscribe(old.topic);
+  }
+  const isNew = !old;
+  const p = old || { id: nextPlayerId++, connId: conn.id, conn, joinedAt: Date.now(), room: code, topic, stateAt: 0, msgAt: 0, msgCount: 0 };
+  if (isNew && nextPlayerId > 2147480000) nextPlayerId = 1;
+  p.conn = conn;
+  if (oldRoom && oldRoom !== code) { p.lastState = null; p.lastDeath = null; }
+  p.room = code;
+  p.topic = topic;
+  p.name = playerName(conn, input.name || conn.username || 'Gilla', room);
+  p.color = colorValue(input.color);
+  p.lv = Math.max(1, Math.min(9999, Math.floor(Number(input.lv) || 1)));
+  p.cos = Array.isArray(input.cos) ? input.cos.slice(0, 9).map(n => Number.isFinite(Number(n)) ? Math.max(0, Math.min(999999, Math.floor(Number(n)))) : 0) : [];
+  p.muted = !!p.muted;
+  p.morph = '';
+  p.inv = false;
+  p.giant = false;
+  p.mon = 'Grinner';
+  players.set(conn.id, p);
+  playersById.set(p.id, p);
+  if (!old || oldTopic !== topic) conn.subscribe(topic);
+  sendWelcome(conn, p);
+  if (isNew || oldTopic !== topic) room.publish(topic, { t: 'join', ...publicPlayer(p) }, { except: [conn.id] });
+  else room.publish(topic, { t: 'profile', id: p.id, name: p.name, color: p.color, lv: p.lv, cos: p.cos, mon: p.mon, title: playerTitle(p.conn) }, { except: [conn.id] });
+  if (oldRoom && oldRoom !== code) publishModes(oldRoom, room);
+  publishModes(code, room);
+}
+function leavePlayer(conn, room) {
+  const p = players.get(conn.id);
+  if (!p) return;
+  room.publish(p.topic, { t: 'leave', id: p.id }, { except: [conn.id] });
+  players.delete(conn.id);
+  playersById.delete(p.id);
+  const modes = getModeRoom(p.room), now = Date.now();
+  for (const kind of ['monster', 'splash']) { delete modes[kind].members[p.id]; delete modes[kind].votesBy[p.id]; }
+  const monster = modes.monster, role = monster.players[p.id];
+  if (monster.phase === 1 && role !== undefined) {
+    delete monster.players[p.id];
+    if (role === 3) finishMonster(p.room, 1, now);
+    else if (role === 1 && !Object.values(monster.players).some(v => v === 1)) finishMonster(p.room, 1, now);
+  }
+  const splash = modes.splash; delete splash.states[p.id];
+  if (splash.phase === 2) { const outcomes = Object.values(splash.states); if (outcomes.length && outcomes.every(v => v === 2 || v === 3 || v === 4)) advanceSplashRound(splash, now); }
+  publishModes(p.room, room);
+}
+
+export const room = {
+  tickMs: 1000,
+  async onTick(realtimeRoom) {
+    const now = Date.now(), counts = new Map();
+    for (const p of players.values()) counts.set(p.room, (counts.get(p.room) || 0) + 1);
+    for (const [code] of modeRooms) if (counts.get(code)) tickModes(code, realtimeRoom, now);
+  },
+  onWarning() {
+    const roomCounts = Object.create(null);
+    for (const p of players.values()) roomCounts[p.room] = (roomCounts[p.room] || 0) + 1;
+    return { connectedSockets: connections.size, activePlayers: players.size, roomCounts };
+  },
+  async onConnect(conn) {
+    connections.set(conn.id, conn);
+  },
+  async onMessage(conn, message, realtimeRoom) {
+    // Keep oversized client payloads out of the realtime isolate before parsing; normal game/RTC packets are far smaller.
+    if (typeof message === 'string' && message.length > 50000) return;
+    let input;
+    try { input = typeof message === 'string' ? JSON.parse(message) : message; } catch { return; }
+    if (!input || typeof input !== 'object' || typeof input.t !== 'string') return;
+    if (input.t === 'hello') {
+      joinPlayer(conn, input, realtimeRoom);
+      return;
+    }
+    const p = players.get(conn.id);
+    if (!p) return;
+    if (input.t === 'room') {
+      joinPlayer(conn, { ...input, ...publicPlayer(p), room: input.room }, realtimeRoom);
+      return;
+    }
+    if (input.t === 'ping') {
+      conn.send(presence());
+      return;
+    }
+    const now = Date.now();
+    if (now - p.msgAt >= 1000) { p.msgAt = now; p.msgCount = 0; }
+    if (++p.msgCount > 70) return;
+    if (input.t === 'chat') {
+      const text = clampText(censorChatBypass(input.text), 180, realtimeRoom);
+      if (text) realtimeRoom.publish(p.topic, { t: 'chat', id: p.id, name: p.name, text }, { except: [conn.id] });
+      return;
+    }
+    if (input.t === 'modeJoin' || input.t === 'modeLeave') {
+      const kind = input.m; if (kind !== 'monster' && kind !== 'splash') return;
+      const state = getModeRoom(p.room)[kind]; if (state.phase !== 0) return;
+      if (input.t === 'modeJoin') state.members[p.id] = true;
+      else { delete state.members[p.id]; delete state.votesBy[p.id]; }
+      publishModes(p.room, realtimeRoom);
+      return;
+    }
+    if (input.t === 'stood') {
+      const s = getModeRoom(p.room).splash, i = Number(input.i);
+      if (s.phase !== 2 || s.round < 2 || s.states[p.id] !== 1 || !Number.isInteger(i) || i < 0 || i > 500) return;
+      if (s.sink[i] === undefined) { s.sink[i] = Date.now(); realtimeRoom.publish(p.topic, { t: 'sink', i, age: 0 }); }
+      return;
+    }
+    if (input.t === 'vote') {
+      const kind = input.m, map = Number(input.map);
+      if ((kind !== 'monster' && kind !== 'splash') || !Number.isInteger(map) || map < 0 || map > 2) return;
+      const state = getModeRoom(p.room)[kind];
+      if (state.phase !== 0) return;
+      state.members[p.id] = true; state.votesBy[p.id] = map;
+      publishModes(p.room, realtimeRoom);
+      return;
+    }
+    if (input.t === 'rtc') {
+      const target = playersById.get(Number(input.to)), data = input.data;
+      if (!target || target.room !== p.room || !data || typeof data !== 'object' || Array.isArray(data)) return;
+      // RTC only relays these small, known signaling shapes; avoid serializing arbitrary nested client objects here.
+      const d = data.description, c = data.candidate;
+      const validDescription = d && typeof d === 'object' && typeof d.sdp === 'string' && d.sdp.length <= 42000 && ['offer', 'answer', 'pranswer', 'rollback'].includes(d.type);
+      const validCandidate = c && typeof c === 'object' && typeof c.candidate === 'string' && c.candidate.length <= 2000;
+      if (!validDescription && !validCandidate) return;
+      target.conn.send({ t: 'rtc', from: p.id, data });
+      return;
+    }
+    if (input.t === 'state') {
+      if (!validState(input.s) || now - p.stateAt < 95) return;
+      p.stateAt = now; p.lastState = input.s;
+      realtimeRoom.publish(p.topic, { t: 'state', id: p.id, s: input.s }, { except: [conn.id] });
+      return;
+    }
+    if (input.t === 'through' || input.t === 'died') {
+      const s = getModeRoom(p.room).splash;
+      if (s.phase !== 2 || s.states[p.id] !== 1) return;
+      s.states[p.id] = input.t === 'through' ? 2 : 4;
+      const outcomes = Object.values(s.states);
+      if (outcomes.length && outcomes.every(v => v === 2 || v === 3 || v === 4)) advanceSplashRound(s, now);
+      realtimeRoom.publish(p.topic, modeMessage(p.room, 'splash'));
+      return;
+    }
+    if (input.t === 'dead') {
+      const s = getModeRoom(p.room).monster;
+      if (s.phase !== 1) return;
+      if (s.players[p.id] === 3) finishMonster(p.room, 2, now);
+      else if (s.players[p.id] === 1) {
+        s.players[p.id] = 2;
+        if (!Object.values(s.players).some(role => role === 1)) finishMonster(p.room, 1, now);
+      }
+      realtimeRoom.publish(p.topic, modeMessage(p.room, 'monster'));
+      return;
+    }
+    if (input.t === 'profile') {
+      const requestedName = clampText(input.name || p.name, 24, realtimeRoom) || 'Gilla';
+      p.name = playerName(conn, requestedName, realtimeRoom);
+      if (p.name !== requestedName) conn.send({ t: 'name', name: p.name, msg: 'USE YOUR WEB SIM NAME' });
+      p.color = colorValue(input.color || p.color);
+      p.lv = Math.max(1, Math.min(9999, Math.floor(Number(input.lv) || p.lv)));
+      if (Array.isArray(input.cos)) p.cos = input.cos.slice(0, 9).map(n => Number.isFinite(Number(n)) ? Math.max(0, Math.min(999999, Math.floor(Number(n)))) : 0);
+      p.mon = typeof input.mon === 'string' ? input.mon.slice(0, 32) : p.mon;
+      realtimeRoom.publish(p.topic, { t: 'profile', id: p.id, name: p.name, color: p.color, lv: p.lv, cos: p.cos, mon: p.mon, title: playerTitle(conn) }, { except: [conn.id] });
+      return;
+    }
+    if (input.t === 'mute') {
+      p.muted = !!input.muted;
+      realtimeRoom.publish(p.topic, { t: 'mute', id: p.id, muted: p.muted }, { except: [conn.id] });
+      return;
+    }
+    if (input.t === 'morph' || input.t === 'powers' || input.t === 'mako' || input.t === 'makoCaught') {
+      const msg = { ...input, id: p.id, from: p.id };
+      if (JSON.stringify(msg).length <= 45000) realtimeRoom.publish(p.topic, msg, { except: [conn.id] });
+      return;
+    }
+    if (!RELAY_TYPES.has(input.t)) return;
+    if (input.t === 'gore') {
+      if (input.k === 'die') p.lastDeath = { k: 'die', how: String(input.how || ''), cut: input.cut || null, gap: Number(input.gap) || 0, v: input.v || null, key: String(input.key || ('d' + p.id)), seed: input.seed | 0, hd: input.hd || null, at: input.at || null };
+      else if (input.k === 'alive') p.lastDeath = null;
+      const relay = { ...input, id: p.id, from: p.id };
+      if (JSON.stringify(relay).length <= 45000) realtimeRoom.publish(p.topic, relay, { except: [conn.id] });
+      return;
+    }
+    const relay = { ...input, from: p.id };
+    if (JSON.stringify(relay).length > 45000) return;
+    realtimeRoom.publish(p.topic, relay, { except: [conn.id] });
+  },
+  async onClose(conn, realtimeRoom) {
+    connections.delete(conn.id);
+    leavePlayer(conn, realtimeRoom);
+  },
+};
+
+export default {
+  async fetch(request) {
+    const url = new URL(request.url);
+    if (url.pathname === '/api/multiplayer-status' && request.method === 'GET') {
+      return Response.json({ ok: true, transport: 'websim-realtime', players: players.size });
+    }
+    return new Response('Not found', { status: 404 });
+  },
+};
