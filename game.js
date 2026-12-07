@@ -3848,11 +3848,8 @@ function setSize(s) {   // the rig scaled (what you see), the collider and the r
 const ModMenu = {
   pix: null, mesh: null, open: false, page: 0, pressedAt: 0, yWas: false, dashAt: -10, dashWas: false, platformWas: false,
   pages() {
-    try { if (mmwFighting()) return [{ title: 'MOD MENU WARS', items: MMW_ITEMS }]; } catch { }   // (MOD MENU WARS: its menu, and only that)
     const out = [];
-    if (myRoom === 'MMWLOBBY') out.push({ title: 'MOD MENU WARS', items: [['Leave Lobby', 'mmwLeave']] });
     if (OWNER.on) out.push({ title: ({ mod: 'MOD', modeler: 'MODELER' })[OWNER.role] || 'OWNER', items: [...roleItems(), ['RGB', 'rgb']] });
-    if (!OWNER.on && mmwFighting()) out.push({ title: 'MOD MENU WARS', items: MMW_ITEMS });
     if (OWNER.on && OWNER.role === 'owner') out.push({ title: 'EVENTS', items: EVENT_ITEMS }, { title: 'MORPH', items: MORPH_ITEMS }, { title: 'POWERS', items: POWER_ITEMS });
     else if (NOMODS.on) return out;   // (your mod menu was taken away)
     const worn = n => MenuAccess.owned.has(n) && MenuAccess.worn.has(n);
@@ -3866,8 +3863,8 @@ const ModMenu = {
   refresh() { if (this.open) this.draw(); this.apply(); },
   apply() {   // what the mods do to the ape's movement
     const any = this.pages().length > 0;
-    { let fighting = false, morph = ''; try { fighting = mmwFighting(); morph = MORPH.mine || SB32.mon; } catch { }   // (not loaded yet at the very start)
-      const want = fighting ? 1 : amGiant() ? GIANT_SIZE : morph ? MORPH_SIZE : any ? Math.min(2, Math.max(0.25, +MOD.size || 1)) : 1; if (want !== SIZE) setSize(want); }   // (the SIZE menu, or a MORPH: twice your size)
+    { let morph = ''; try { morph = MORPH.mine || SB32.mon; } catch { }   // (not loaded yet at the very start)
+      const want = amGiant() ? GIANT_SIZE : morph ? MORPH_SIZE : any ? Math.min(2, Math.max(0.25, +MOD.size || 1)) : 1; if (want !== SIZE) setSize(want); }   // (the SIZE menu, or a MORPH: twice your size)
     CFG.gravity = !any ? MOD_BASE.gravity : MOD.noGrav ? 0 : MOD.upside ? -MOD_BASE.gravity : MOD.lowGrav ? MOD_BASE.gravity * 0.4 : MOD.hover ? MOD_BASE.gravity * 0.15 : MOD_BASE.gravity;
     CFG.jumpMultiplier = MOD_BASE.jumpMultiplier * (any && MOD.speed ? 1.35 : 1) * (any && MOD.superJump ? 1.6 : 1);
     CFG.maxJumpSpeed = MOD_BASE.maxJumpSpeed * (any && MOD.speed ? 1.5 : 1) * (any && MOD.superJump ? 1.6 : 1);
@@ -4049,7 +4046,6 @@ function inBounds(b, p) { return Math.abs(p.x - b.center[0]) <= b.extent[0] && M
 function inPlace(name) { const p = INTER.places.find(x => x.name === name); return !!p && inBounds(p, headWorld()); }
 function lobbyNow() {   // NetworkBootstrap.Kind: whose "room" you're in, BE THE MONSTER's (its lobby and its maps), DON'T SPLASH's, or the base's
   if (typeof TR !== 'undefined' && TR.inGame) return 'traitor';
-  if (typeof MMW !== 'undefined' && (MMW.inGame || myRoom === 'MMWLOBBY')) return 'traitor';   // MOD MENU WARS (on the monster's map, but nothing to do with its hunts)   // in a TRAITOR game (on the monster's maps, but not its hunt)
   if (inHunt || inPlace("BE THE MONSTER's lobby") || inPlace("BE THE MONSTER's maps") || inMonsterLobby()) return 'monster';
   if (inSplash || inPlace("DON'T SPLASH") || inSplashLobby()) return 'splash';
   if (inPlace('the base')) return 'base';
@@ -6829,7 +6825,6 @@ function deathEnd() {   // a new life: all of you, back at the spawn, or the hun
     const e = INTER.monsterVote.maps[Math.min(Math.max(g.map, 0), INTER.monsterVote.maps.length - 1)], sp = e && e.monsterSpawn;
     if (sp) teleport(sp.pos, sp.fwd); else { const s = baseSpawn(); teleport(s.pos, s.fwd); }
   }
-  else if (mmwRespawn()) { }   // MOD MENU WARS: back in at a spawn
   else if (wasHunt && inHunt) { if (!outOfIt) Quests.report('Caught', 1); outOfIt = true; const l = INTER.monsterVote.lobby; teleport(l.pos, l.fwd); }
   else { inHunt = false; const s = baseSpawn(); teleport(s.pos, s.fwd); }
   if (net.open) net.send({ t: 'gore', k: 'alive' });
@@ -6975,7 +6970,7 @@ function updateMonsterControls() {
   const el = $('monsterControls'); if (!el) return;
   el.hidden = !(playing && MODE === 'pc' && amHunter() && modes.monster.phase === 1);
 }
-function morphRipper() { try { return ((OWNER.on && OWNER.role === 'owner' && (!!MORPH.mine || amGiant())) || !!SB32.mon) && !DEATH.on && !mmwFighting() && !amHunter(); } catch { return false; } }
+function morphRipper() { try { return ((OWNER.on && OWNER.role === 'owner' && (!!MORPH.mine || amGiant())) || !!SB32.mon) && !DEATH.on && !amHunter(); } catch { return false; } }
 function reachBody(hp, r, rad) { const top = r.h.p, z = Math.min(2.5, Math.max(0.25, +(r.target && r.target.z) || 1)), low = top.clone().add(new V3(0, -0.75 * z, 0)), d = low.clone().sub(top), t = THREE.MathUtils.clamp(hp.clone().sub(top).dot(d) / d.lengthSq(), 0, 1); return hp.distanceTo(top.clone().addScaledVector(d, t)) < rad; }   // (anywhere from their head to their feet)   // a morphed owner: the hunt's monster's hands
 function mpActive() { return amHunter() || morphRipper(); }
 function holdPoint() { return headWorld().add(new V3(0.12, -0.22, -0.55).applyQuaternion(headWorldQ())); }   // a PC or phone monster holds them out in front
@@ -7837,7 +7832,7 @@ function updateToolsPC(dt) {
 }
 function ownerToolsExclusive() {   // one tool in your right hand at a time: the newest
   if (!toolsOn()) { for (const [, k] of OWNER_ITEMS) MOD[k] = false; return; }
-  { const ok = new Set(mmwFighting() ? MMW_ITEMS.map(i => i[1]) : OWNER.on ? roleItems().map(i => i[1]) : [...rightKinds(), ...leftKinds()]); if (CARRY.kind) ok.add(CARRY.kind); for (const [, k] of OWNER_ITEMS) if (!ok.has(k)) MOD[k] = false; }   // (only your page's tools: the owner's, a mod's, a modeler's, MOD MENU WARS', or one picked up)
+  { const ok = new Set(OWNER.on ? roleItems().map(i => i[1]) : [...rightKinds(), ...leftKinds()]); if (CARRY.kind) ok.add(CARRY.kind); for (const [, k] of OWNER_ITEMS) if (!ok.has(k)) MOD[k] = false; }   // (only your page's tools: the owner's, a mod's, a modeler's, MOD MENU WARS', or one picked up)
   for (const side of [RIGHT_TOOLS, LEFT_TOOLS]) { const on = side.filter(k => MOD[k]); if (on.length > 1) { const fresh = on.find(k => !OWNER.prev[k]) || on[on.length - 1]; for (const k of on) if (k !== fresh) MOD[k] = false; ModMenu.open && ModMenu.draw(); } }
   const now = heldTool(), shown = now === 'knife' && MOD.knife ? 'knife' : isGun(now) ? now : now && HAMMER_WHY[now] ? now : null;
   const shownL = leftTool();
@@ -8142,9 +8137,9 @@ function updateGuns(dt, xr) {
   const t = heldTool(), gun = isGun(t) ? OWNER.objs[t] : null;
   if (gun && gun.visible && GUNS.kick > 0) gun.rotateX(GUNS.kick * (t === 'shotgun' ? 0.35 : 0.22));   // the kick
   for (const o of DROPS.objs.values()) { o.position.y = o.userData.base.y + Math.max(0, Math.sin(clock.t * 2 + o.userData.dropId)) * 0.012; o.rotation.y = o.userData.yaw + clock.t * 0.4; }
-  if (!xr) { if (keys.has('KeyG') && !GUNS.gWas && !mmwFighting()) dropMyTool(); GUNS.gWas = keys.has('KeyG'); return; }
+  if (!xr) { if (keys.has('KeyG') && !GUNS.gWas) dropMyTool(); GUNS.gWas = keys.has('KeyG'); return; }
   // VR: the left controller's menu button (three lines) drops what you're holding, if the browser passes it on (Quest's keeps it)
-  const x = !!xrExtra[0]; if (x && !GUNS.xWas && !mmwFighting()) dropMyTool(); GUNS.xWas = x;
+  const x = !!xrExtra[0]; if (x && !GUNS.xWas) dropMyTool(); GUNS.xWas = x;
   const holding = [heldTool(), leftTool()].some(k => k && DROPPABLE.includes(k));
   if (holding && !GUNS.toldDrop) { GUNS.toldDrop = true; Toast.show(0, 'TO DROP IT', 'PRESS THE MENU BUTTON (THREE LINES) ON YOUR LEFT CONTROLLER', false); }
   for (const h of [0, 1]) {
@@ -8167,121 +8162,11 @@ function onGunNet(m) {
   if (m.t === 'carry') return onCarry(m);
 }
 
-// ===== MOD MENU WARS (in place of TRAITOR; its pod and its ape with a knife stay as they were: the map's pod46). Its PLAY
-//       button puts you in one queue shared by every room on the server; two or more in and, ten seconds on, the server
-//       moves you all to a room of your own on BE THE MONSTER's BACKROOMS, each at a spawn, to fight for three minutes with
-//       the owner menu's punch, knife and freeze ray (a MOD MENU WARS page in your mod menu). Dying puts you back at a
-//       spawn; when the time's up everyone goes back to the room they came from, at the base.
-const MMW = { phase: 0, queue: [], players: [], room: '', round: 0, you: false, startsAt: 0, endsAt: 0, seenRound: -1, inGame: false, pressAt: 0, toldQueue: -1, toldStart: false, warned: 0 };
-const MMW_ITEMS = [['Fly', 'fly'], ['Long Arms', 'longArms'], ['Speed Boost', 'speed'], ['Punch Players', 'opPunch'], ['Knife', 'knife'], ['Freeze Ray', 'freezeRay']];   // (MOD MENU WARS' menu: the only one while you're in it)
-const MMW_MODS = ['fly', 'fastFly', 'longArms', 'speed', 'superJump', 'platforms', 'lowGrav', 'noGrav', 'hover', 'upside', 'opPunch', 'knife', 'freezeRay'];
-const MMW_RIGHT = ['opPunch', 'knife'], MMW_LEFT = ['freezeRay'], MMW_LOBBY = 'MMWLOBBY';   // (its lobby: one room for everyone, waiting in the BACKROOMS)
-const MMW_MAP = 1;   // BE THE MONSTER's BACKROOMS (0 and 2 are THE PLANT)
 const TR = { phase: 0, players: {}, you: '', queue: [], inGame: false, stand: null, standTried: false };   // (TRAITOR's gone: what still asks hears it's off)
-function mmwFighting() { return MMW.phase === 1 && MMW.you && myRoom === MMW.room && MMW.inGame; }
-function toolsOn() { return OWNER.on || mmwFighting() || !!CARRY.kind || trollActive(); }   // the owner's tools, MOD MENU WARS' share of them, or one picked up
-function rightKinds() { if (mmwFighting()) return [...MMW_RIGHT]; if (OWNER.on) return RIGHT_TOOLS; const out = mmwFighting() ? [...MMW_RIGHT] : []; if (CARRY.kind && !isLeftKind(CARRY.kind)) out.push(CARRY.kind); if (trollActive()) out.push('pistol', 'shotgun'); return out; }
-function leftKinds() { if (mmwFighting()) return [...MMW_LEFT]; if (OWNER.on) return LEFT_TOOLS; const out = mmwFighting() ? [...MMW_LEFT] : []; if (CARRY.kind && isLeftKind(CARRY.kind)) out.push(CARRY.kind); if (trollActive()) out.push('telekinesis', 'freezeRay'); return out; }
-const TR_SCALE = 1.7;   // the ape on the pod: big, like the Grinner on BE THE MONSTER's
-function setupTraitorStand() {   // the ape (the pod, its lamp, its title and its button are the map's)
-  const P = META.pod46; if (!P || !APE) return null;
-  const at = new V3(P.traitor[0] + 0.18, P.traitor[1], P.traitor[2]), face = new V3(...P.face);
-  const ape = new Ape('#8a1414', { scale: TR_SCALE }); scene.add(ape.root);
-  const knife = mmwPanel(); scene.add(knife);   // (its mod menu: `knife` for what it holds)
-  const b = INTER.modeButtons.find(x => x.room === 'TRAITOR');
-  return { at, face, ape, knife, buttonAt: b ? new V3(...b.at) : at.clone(), handQ: new Q().setFromEuler(new THREE.Euler(0.15, -0.35, 0)), fist: [0.35, 0.8, 0.7, 0, 1, 1] };   // (left: holding the panel; right: the index out, poking it)
-}
-function mmwPanel() {   // a mod menu, both sides (the ape reads the front, the people in front of the pod the back)
-  const pix = new Pix(256, 256), g = new THREE.Group(), geo = new THREE.PlaneGeometry(0.26, 0.26);
-  for (const turn of [0, Math.PI]) { const m = new THREE.Mesh(geo, pix.mat); m.rotation.y = turn; g.add(m); }
-  g.userData.pix = pix; g.userData.drawn = false; return g;
-}
-function drawMmwPanel(P) {   // MOD MENU WARS' page, the way the game draws its mod menu
-  P.look();
-  P.line(TITLE, 128, 8, 'MOD MENU WARS', { scale: 2, colours: Look.White }, true);
-  Look.rule(P.px, 256, 256, 10, 245, 30);
-  [['Fly', true], ['Long Arms', false], ['Speed Boost', true], ['Punch Players', false], ['Knife', true], ['Freeze Ray', false]].forEach(([label, on], i) => {
-    const y = 38 + i * 26;
-    P.fill(10, y, 236, 22, on ? Look.PickedBand : (i & 1 ? Look.Band : Look.OtherBand));
-    P.line(TEXT, 18, y + 8, label, { scale: 1, bold: on, colours: on ? Look.White : Look.Soft });
-    P.line(TEXT, 236 - TEXT.measure(on ? 'ON' : 'OFF', 1), y + 8, on ? 'ON' : 'OFF', { scale: 1, colours: on ? Look.White : Look.Dim });
-  });
-  P.line(TEXT, 128, 230, 'POKE A MOD', { scale: 1, colours: Look.Dim }, true);
-  P.show();
-}
-function poseTraitorStand(dt) {   // still, like the Grinner on BE THE MONSTER's: the knife held up in its fist
-  const S = TR.stand; if (!S) return;
-  const s = TR_SCALE, q = axisAngle(UP, Math.atan2(-S.face.x, -S.face.z)), head = S.at.clone().add(new V3(0, S.ape.eyeHeight, 0));
-  const tilt = q.clone().multiply(new Q().setFromEuler(new THREE.Euler(-0.35, 0, 0))), panelAt = head.clone().add(new V3(-0.02 * s, -0.17 * s, -0.36 * s).applyQuaternion(q));
-  const left = { pos: panelAt.clone().add(new V3(-0.15 * s, -0.04 * s, 0.02 * s).applyQuaternion(tilt)), quat: q.clone().multiply(new Q().setFromEuler(new THREE.Euler(0.2, 0, 1.2))) };
-  const right = { pos: panelAt.clone().add(new V3(0.06 * s, 0.02 * s, 0.12 * s).applyQuaternion(tilt)), quat: q.clone().multiply(S.handQ) };
-  S.ape.drive(head, q, [left, right], dt); S.ape.fingers(S.fist, dt);
-  S.knife.position.copy(panelAt); S.knife.quaternion.copy(tilt); S.knife.scale.setScalar(s); S.knife.updateMatrixWorld(true);
-  if (!S.knife.userData.drawn && TEXT && TITLE) { S.knife.userData.drawn = true; drawMmwPanel(S.knife.userData.pix); }
-}
-function mmwPress() {   // the pod's PLAY button: into the queue, or out of it
-  if (clock.t - MMW.pressAt < 0.6 || !net.open) return; MMW.pressAt = clock.t;
-  if (mmwFighting()) return;
-  net.send({ t: myRoom === MMW_LOBBY ? 'mmwLeave' : 'mmwJoin' }); sfx('audio/Gilla_ButtonPress_1.ogg', TR.stand ? TR.stand.buttonAt : headWorld(), 0.8);
-}
-function mmwTell() {   // the pod has no screen: toasts say how the queue stands
-  const inIt = MMW.queue.includes(myId), n = MMW.queue.length;
-  if (inIt && MMW.toldQueue !== n) {
-    Toast.show(1, 'MOD MENU WARS LOBBY: ' + n + ' WAITING', MMW.phase === 1 ? 'A ROUND IS ON: YOU\'RE IN THE NEXT ONE' : n >= 2 ? 'STARTING SOON' : 'WAITING FOR 1 MORE FROM ANY ROOM. LEAVE FROM YOUR MOD MENU', false);
-    MMW.toldQueue = n;
-  } else if (!inIt && MMW.toldQueue >= 0) { if (!MMW.inGame) Toast.show(1, 'YOU LEFT THE QUEUE', '', false); MMW.toldQueue = -1; }
-  if (inIt && MMW.startsAt && !MMW.toldStart) { MMW.toldStart = true; Toast.show(1, 'MOD MENU WARS STARTS IN ' + Math.max(1, Math.ceil((MMW.startsAt - performance.now()) / 1000)), 'GET READY', false); }
-  if (!MMW.startsAt) MMW.toldStart = false;
-}
-function mmwSpots() { const L = INTER.monsterVote.maps, e = L[MMW_MAP] || L[0]; return e ? [...(e.spawns || []), e.monsterSpawn].filter(Boolean) : []; }
-function mmwPlaceMe() {   // a spawn: of a few picked at random, the one furthest from anyone
-  const S = mmwSpots(); if (!S.length) return false;
-  let best = S[0], bd = -1;
-  for (let i = 0; i < 6; i++) {
-    const s = S[Math.floor(Math.random() * S.length)], at = new V3(...s.pos); let d = 1e9;
-    for (const r of remotes.values()) if (r.have && !r.dead) d = Math.min(d, r.h.p.distanceTo(at));
-    if (d > bd) { bd = d; best = s; }
-  }
-  teleport(best.pos, best.fwd); return true;
-}
-function onMmw(m) {
-  Object.assign(MMW, { phase: m.phase | 0, queue: m.queue || [], players: m.players || [], room: m.room || '', round: m.round | 0, you: !!m.you,
-    startsAt: m.startsLeft ? performance.now() + m.startsLeft : 0, endsAt: m.endsLeft ? performance.now() + m.endsLeft : 0 });
-  if (MMW.phase === 1 && MMW.you && MMW.round !== MMW.seenRound) {   // a round, and you're in it (the server's moving you to its room)
-    MMW.seenRound = MMW.round; MMW.inGame = true; MMW.warned = 0; MMW.placeAt = clock.t + 0.4;
-    for (const k of MMW_MODS) MOD[k] = false; MOD.size = 1; CARRY.kind = null;   // nothing in your hands: it's all on the MOD MENU WARS menu
-    Toast.show(2, 'MOD MENU WARS', 'OPEN YOUR MOD MENU (' + (renderer.xr.isPresenting ? 'HOLD Y' : 'RIGHT SHIFT') + '): FLY, LONG ARMS, SPEED, PUNCHING, KNIFE, FREEZE RAY. 3 MINUTES!', true);
-    sfx('audio/Gilla_SplashGo.ogg', headWorld(), 0.9);
-  }
-  if (MMW.inGame && (MMW.phase !== 1 || !MMW.you)) {   // over (or you're out of it): back to the base
-    MMW.inGame = false; MMW.placeAt = 0; for (const k of MMW_MODS) MOD[k] = false; ModMenu.refresh?.();
-    if (MMW.phase === 2) { Toast.show(2, 'MOD MENU WARS IS OVER', 'BACK TO THE BASE. PRESS PLAY ON ITS POD TO GO AGAIN', true); sfx('audio/Shop_Sparkle.ogg', headWorld(), 0.9); }
-    if (!DEATH.on) { if (myRoom === MMW_LOBBY) mmwPlaceMe(); else { const s = baseSpawn(); teleport(s.pos, s.fwd); } }   // (still in the lobby: wait there for the next round)
-  }
-  if (ModMenu.open) ModMenu.draw();
-  mmwTell();
-}
-function mmwLobbyStep() {   // in MOD MENU WARS' lobby: to the BACKROOMS when you arrive, home when you leave; its LEAVE on the menu
-  const inL = myRoom === MMW_LOBBY;
-  if (inL && MMW.wasRoom !== MMW_LOBBY && !DEATH.on) { mmwPlaceMe(); Toast.show(2, 'MOD MENU WARS LOBBY', 'A ROUND STARTS WHEN 2 ARE HERE. LEAVE FROM YOUR MOD MENU', false); }
-  if (!inL && MMW.wasRoom === MMW_LOBBY && !DEATH.on) { const s = baseSpawn(); teleport(s.pos, s.fwd); }
-  MMW.wasRoom = myRoom;
-  if (MOD.mmwLeave) { MOD.mmwLeave = false; if (inL && net.open) net.send({ t: 'mmwLeave' }); if (ModMenu.open) ModMenu.close(); }
-}
-function mmwRespawn() { return (mmwFighting() || myRoom === MMW_LOBBY) && mmwPlaceMe(); }   // (a death in a round: back in at a spawn)
-function updateMmw(dt) {
-  if (!TR.stand && !TR.standTried && META && localApe && INTER) { TR.standTried = true; try { TR.stand = setupTraitorStand(); } catch (e) { console.warn('pod stand', e); } if (!TR.stand) setTimeout(() => { TR.standTried = false; }, 3000); }
-  if (TR.stand) { const near = headWorld().distanceTo(TR.stand.at) < 40; TR.stand.ape.root.visible = TR.stand.knife.visible = near; if (near) poseTraitorStand(dt); }
-  if (MMW.placeAt && clock.t > MMW.placeAt && myRoom === MMW.room) { MMW.placeAt = 0; if (!DEATH.on) mmwPlaceMe(); }   // (once you're in the round's room)
-  mmwLobbyStep();
-  if (MMW.inGame && MMW.endsAt) {
-    const left = (MMW.endsAt - performance.now()) / 1000;
-    for (const [at, i, say] of [[60, 1, '1 MINUTE LEFT'], [30, 2, '30 SECONDS LEFT'], [10, 3, '10 SECONDS LEFT']]) if (left < at && MMW.warned < i) { MMW.warned = i; Toast.show(1, 'MOD MENU WARS', say, false); }
-  }
-}
-// (TRAITOR's old names, for what still calls them)
-function traitorPress() { mmwPress(); }
-function updateTraitor(dt) { updateMmw(dt); }
+function toolsOn() { return OWNER.on || !!CARRY.kind || trollActive(); }   // the owner's tools, MOD MENU WARS' share of them, or one picked up
+function rightKinds() { if (OWNER.on) return RIGHT_TOOLS; const out = []; if (CARRY.kind && !isLeftKind(CARRY.kind)) out.push(CARRY.kind); if (trollActive()) out.push('pistol', 'shotgun'); return out; }
+function leftKinds() { if (OWNER.on) return LEFT_TOOLS; const out = []; if (CARRY.kind && isLeftKind(CARRY.kind)) out.push(CARRY.kind); if (trollActive()) out.push('telekinesis', 'freezeRay'); return out; }
+function traitorPress() { }   // (the pod's button: nothing now)
 function onTraitor() { }
 function onTraitorDead() { }
 function traitorClick() { return false; }
@@ -8296,13 +8181,11 @@ function updateV46(dt, xr) {
   if (OWNER.tell && TEXT) { OWNER.tell = false; Toast.show(1, ({ mod: 'MODERATOR', modeler: 'MODELER' })[OWNER.role] || 'OWNER', MODE === 'vr' ? 'OPEN MOD MENU WITH / OR HOLD Y' : 'OPEN MOD MENU WITH / OR RIGHT SHIFT / MENU', true); }
   if (cannotAct()) stopToolsNow(); else if (xr) updateToolsVR(dt); else updateToolsPC(dt);   // (knocked down, frozen or held: no tools)
   victimStep(dt, xr);
-  updateTraitor(dt);
 }
 function v46Click(origin, dir) { if (!renderer.xr.isPresenting && heldTool() === 'knife') slashNow();   // a knife: every click's a slash
   return dropsClick(origin, dir) || gunClick(origin, dir) || eventClick(origin, dir) || traitorClick(origin, dir) || ownerClick(origin, dir) || knifeClick(origin, dir); }
 function onV46Net(m) {
   if (m.t === 'traitor') return onTraitor(m);
-  if (m.t === 'mmw') return onMmw(m);
   if (m.t === 'shotYou' || m.t === 'gunFire' || m.t === 'drops' || m.t === 'carry') return onGunNet(m);
   if (m.t === 'tDead') return onTraitorDead(m);
   if (m.t === 'event') return onEvent(m);
@@ -8344,7 +8227,7 @@ function goldRushStep() {   // a gold bar falls somewhere round you, every secon
 }
 const MAYHEM = { at: new Map() };
 function mayhemVR() {   // PUNCH MAYHEM in VR: a fist swung fast into someone
-  if (EVENT.kind !== 'punch' && !(mmwFighting() && MOD.opPunch)) return;   // (or MOD MENU WARS' fists)
+  if (EVENT.kind !== 'punch') return;
   if (cannotAct()) return;   // (not while you're down)
   for (const i of [0, 1]) {
     const v = handVelOf(i), hp = i ? gorilla.lastRight : gorilla.lastLeft; if (v.length() < 2.2 || xrGrip[i] < 0.5) continue;
@@ -8524,7 +8407,7 @@ const POWER_ITEMS = [['Invincible', 'pInvincible'], ['Giant', 'pGiant']];
 const GIANT_SIZE = 2.5;
 const POWERS = { sent: '', giantWas: false };
 function amInvincible() { try { return OWNER.on && OWNER.role === 'owner' && !!MOD.pInvincible; } catch { return false; } }
-function amGiant() { try { return OWNER.on && OWNER.role === 'owner' && !!MOD.pGiant && !mmwFighting(); } catch { return false; } }
+function amGiant() { try { return OWNER.on && OWNER.role === 'owner' && !!MOD.pGiant; } catch { return false; } }
 function powersStep() {   // the server's told (and again in a new room); the size follows GIANT
   const inv = amInvincible(), giant = amGiant();
   if (giant !== POWERS.giantWas) { POWERS.giantWas = giant; ModMenu.apply(); if (giant) Toast.show(0, 'GIANT', renderer.xr.isPresenting ? 'GRIP SOMEONE TO PICK THEM UP. THROW THEM, SHOOT THEM, RIP THEM' : 'E GRAB, R RIP, Q THROW, T TEAR AN ARM'); }
@@ -8667,7 +8550,7 @@ function updateDiscordAsk(dt) {
 const TROLL = { on: false, cd: {}, told: {} };
 const TROLL_ITEMS = [['Pistol', 'pistol'], ['Shotgun', 'shotgun'], ['Telekinesis', 'telekinesis'], ['Freeze Ray', 'freezeRay']];
 const TROLL_NAMES = { pistol: 'PISTOL', shotgun: 'SHOTGUN', telekinesis: 'TELEKINESIS', freezeRay: 'FREEZE RAY' };
-function trollActive() { try { return TROLL.on && MenuAccess.worn.has('TrollMenu') && !OWNER.on && !mmwFighting(); } catch { return false; } }
+function trollActive() { try { return TROLL.on && MenuAccess.worn.has('TrollMenu') && !OWNER.on; } catch { return false; } }
 function onTroll(m) {   // the server: you have it (or not any more)
   TROLL.on = !!m.on;
   if (TROLL.on) { if (!MenuAccess.owned.has('TrollMenu')) { MenuAccess.owned.add('TrollMenu'); MenuAccess.worn.add('TrollMenu'); MenuAccess.save(); Toast.show(2, 'ULTIMATE TROLL MENU', 'IT\'S YOURS: HOLD Y (VR) OR RIGHT SHIFT (PC)', false); } }
@@ -9374,7 +9257,7 @@ class BuyStand32 {
 }
 
 // ---- GillaPoll: YES / NO (one vote each; everyone's count, kept by the server)
-const POLL32 = { q: 'DO YOU LIKE THE NEW MAP?', yes: 0, no: 0, mine: -1, screens: [] };
+const POLL32 = { q: 'IS WEB PORT TUFF?', yes: 0, no: 0, mine: -1, screens: [] };
 class Poll32 {
   constructor(u) { this.u = u; this.f = u.f; this.P = screen32(this.f.screen && this.f.screen.r); this.shown = null; POLL32.screens.push(this); }
   key(field) {
@@ -9892,7 +9775,7 @@ function machinesStep(dt, xr) {
   if (!M32.ready) { M32.ready = true; POLL32.mine = store('gilla.poll') ?? -1; }
   if (net.open && myRoom && M32.helloRoom !== myRoom) { M32.helloRoom = myRoom; M32.ores.forEach((k, n) => oreHide(n, false)); M32.ores.clear(); m32Send({ a: 'hello' }); }
   if (!net.open && M32.helloRoom) { M32.helloRoom = null; }
-  freeModsStep(); sandboxStep(); dummiesStep(dt); oreSolo(dt); rackStep(); sparksStep(dt); pcPickPose(dt); popsStep(); gore32Late(); dreadStep(dt); mmwPodTitleStep();
+  freeModsStep(); sandboxStep(); dummiesStep(dt); oreSolo(dt); rackStep(); sparksStep(dt); pcPickPose(dt); popsStep(); gore32Late(); dreadStep(dt);
   if (waitingSpawn) return;
   pokesStep(); oreMining(dt, xr);
 }
@@ -10273,37 +10156,6 @@ function dreadStep(dt) {
   camera.rotateZ(THREE.MathUtils.degToRad(Math.sin(t) * DREAD32.rot * k));
 }
 
-// ---- MOD MENU WARS' pod (the map's copy of BE THE MONSTER's): its title, made like BE THE MONSTER's (gen_mmw_title.py:
-//      extruded letters 2 cm deep, in the same place on the pod and in the same glowing red material)
-const MMWT32 = { mesh: null };
-function mmwPodTitle() {
-  if (MMWT32.mesh || !META || !META.mmwTitle) return;
-  const T = META.mmwTitle, W = T.w, H = T.h, px = T.px, D = T.depth, x0 = W * px / 2;
-  const on = new Uint8Array(W * H); for (const [r, a, b] of T.runs) on.fill(1, r * W + a, r * W + b);
-  const at = (r, c) => r >= 0 && r < H && c >= 0 && c < W && on[r * W + c] === 1;
-  const v = [], X = c => x0 - c * px;   // read from the pod's front, so mirrored in its own frame (like PodTitle)
-  const quad = (a, b, c, d) => v.push(...a, ...b, ...c, ...a, ...c, ...d);
-  for (const [r, a, b] of T.runs) {
-    const y0 = r * px, y1 = y0 + px;
-    quad([X(a), y0, 0], [X(b), y0, 0], [X(b), y1, 0], [X(a), y1, 0]);
-    quad([X(a), y0, D], [X(a), y1, D], [X(b), y1, D], [X(b), y0, D]);
-    quad([X(a), y0, 0], [X(a), y1, 0], [X(a), y1, D], [X(a), y0, D]);
-    quad([X(b), y0, 0], [X(b), y0, D], [X(b), y1, D], [X(b), y1, 0]);
-    for (const [dr, y] of [[1, y1], [-1, y0]]) {   // top and bottom: where the row above / below has no letter
-      let c = a;
-      while (c < b) {
-        if (at(r + dr, c)) { c++; continue; }
-        const s = c; while (c < b && !at(r + dr, c)) c++;
-        if (dr > 0) quad([X(s), y, 0], [X(s), y, D], [X(c), y, D], [X(c), y, 0]); else quad([X(s), y, 0], [X(c), y, 0], [X(c), y, D], [X(s), y, D]);
-      }
-    }
-  }
-  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(v, 3)); g.computeVertexNormals();
-  const mat = getMaterial(T.mat).clone(); mat.side = THREE.DoubleSide;
-  const m = new THREE.Mesh(g, mat); m.matrixAutoUpdate = false; m.matrix.fromArray(T.m); m.matrixWorldNeedsUpdate = true;
-  scene.add(m); MMWT32.mesh = m;
-}
-function mmwPodTitleStep() { mmwPodTitle(); }
 
 // ===== 1.0.32's gore (GillaGoreAssets, in map.json as gore32): its flesh and bone materials' pictures, its punch, rip,
 //       bite and chew sounds, its chunk of meat for what a body bursts into, and its bones (skull, neck, spine, arm
@@ -11880,7 +11732,7 @@ function onNet(m) {
     case 'mon': case 'monOwner': case 'monKill': case 'doorBlow': onMonsterNet(m); break;
     case 'gore': case 'grab': case 'drop': case 'rip': case 'tear': case 'hit': case 'challenge': case 'banned': case 'outdated': case 'name': onPlayNet(m); break;
     case 'piece': case 'cut': onPieceNet(m); break;
-    case 'owner': case 'ownerTool': case 'smite': case 'freeze': case 'tk': case 'tkPos': case 'cutYou': case 'knife': case 'knives': case 'stabbed': case 'monsterDown': case 'traitor': case 'tDead': case 'kblood': case 'noMods': case 'zapped': case 'ownerDevice': case 'badge': case 'event': case 'mmw': case 'shotYou': case 'gunFire': case 'drops': case 'carry': onV46Net(m); break;
+    case 'owner': case 'ownerTool': case 'smite': case 'freeze': case 'tk': case 'tkPos': case 'cutYou': case 'knife': case 'knives': case 'stabbed': case 'monsterDown': case 'traitor': case 'tDead': case 'kblood': case 'noMods': case 'zapped': case 'ownerDevice': case 'badge': case 'event': case 'shotYou': case 'gunFire': case 'drops': case 'carry': onV46Net(m); break;
     case 'morph': onMorphNet(m); break;
     case 'kicked': onKicked(m); break;
     case 'smitten': onSmitten(m); break;
