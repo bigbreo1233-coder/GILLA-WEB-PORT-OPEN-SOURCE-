@@ -43,8 +43,8 @@
     wg.clearRect(0, 0, 256, 88);
     wg.textAlign = 'center'; wg.textBaseline = 'top';
     wg.font = '700 24px Silkscreen, "Courier New", monospace';
-    wg.fillStyle = '#001a33'; wg.fillText('GILLA+', 129, 4);
-    wg.fillStyle = grad(3, 26, 'rgb(170,240,255)', 'rgb(60,170,255)'); wg.fillText('GILLA+', 128, 3);
+    wg.fillStyle = '#001a33'; wg.fillText('WEB PORT', 129, 4);
+    wg.fillStyle = grad(3, 26, 'rgb(170,240,255)', 'rgb(60,170,255)'); wg.fillText('WEB PORT', 128, 3);
     wg.font = '400 8px Silkscreen, "Courier New", monospace';
     wg.fillStyle = grad(32, 41, 'rgb(255,255,255)', 'rgb(225,225,235)'); wg.fillText(label, 128, 33);
     const bars = Math.round(fill * 30);
