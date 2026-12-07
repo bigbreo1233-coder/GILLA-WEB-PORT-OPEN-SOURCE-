@@ -1,6 +1,6 @@
 // host.js - the room server from server.js, run in the browser of whoever hosts the room.
 // The room's PeerJS id is gilla-<code>. Everyone else in the room connects to that browser,
-// and this code does what the Websim server used to do: joins, relay, chat, modes, presence.
+// and this code does what the Websim server used to do: joins, relay, modes, presence.
 // It is server.js with the module exports removed; the functions are otherwise unchanged.
 
 let HOST_ROOM = 'PUBLIC';
@@ -14,11 +14,6 @@ const RELAY_TYPES = new Set([
   'cave', 'm32', 'stain', 'toolDrop', 'toolTake', 'knifeTake', 'doorBlow', 'mon'
 ]);
 const clampText = (value, max, room) => room.censor(String(value ?? '')).trim().slice(0, max);
-function censorChatBypass(value) {
-  const text = String(value ?? '');
-  const compact = text.normalize('NFKD').toLowerCase().replace(/[0]/g, 'o').replace(/[1!|]/g, 'i').replace(/[3]/g, 'e').replace(/[4@]/g, 'a').replace(/[5$]/g, 's').replace(/[7+]/g, 't').replace(/[^a-z]/g, '');
-  return /goon|fack|fuc?k/.test(compact) ? text.replace(/[^\s]/g, '*') : text;
-}
 const colorValue = value => /^#[0-9a-f]{6}$/i.test(String(value ?? '')) ? String(value).toLowerCase() : '#aaf0ff';
 function playerName(conn, raw, room) {
   const proposed = clampText(raw || conn?.username || 'Gilla', 24, room) || 'Gilla';
@@ -270,11 +265,6 @@ const room = {
     const now = Date.now();
     if (now - p.msgAt >= 1000) { p.msgAt = now; p.msgCount = 0; }
     if (++p.msgCount > 70) return;
-    if (input.t === 'chat') {
-      const text = clampText(censorChatBypass(input.text), 180, realtimeRoom);
-      if (text) realtimeRoom.publish(p.topic, { t: 'chat', id: p.id, name: p.name, text }, { except: [conn.id] });
-      return;
-    }
     if (input.t === 'modeJoin' || input.t === 'modeLeave') {
       const kind = input.m; if (kind !== 'monster' && kind !== 'splash') return;
       const state = getModeRoom(p.room)[kind]; if (state.phase !== 0) return;
