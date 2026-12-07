@@ -2250,17 +2250,7 @@ function sendProfile() { net.send({ t: 'profile', name: profile.name, color: col
 // ---- GillaUpdateBoard: the credits (it was What's New), a page at a time (UP / DOWN). The first line is the heading;
 //      '# ' lines are bold; long lines wrap.
 const CREDITS = [
-  'THANK YOU!',
-  'Thank you so much to the people that have helped work on this game. I\'ve had so much fun working on this game so far, and I plan on working on it more!',
-  '',
-  '# Kaos : Main Dev',
-  '# chickenthumbnails : Main Modeler',
-  '',
-  'Please support chickenthumbnails by buying Gilla thumbnails at:',
-  '# https://www.behance.net/chickenthumbnails',
-  'They\'re 10 bucks!',
-  '',
-  '# SasukeVR : BEST DONATOR',
+  'Gilla Web Port by CoolFrends. Open Source: https://github.com/bigbreo1233-coder/gilla',
 ].join('\n');
 class UpdateBoard {
   constructor(u) {
