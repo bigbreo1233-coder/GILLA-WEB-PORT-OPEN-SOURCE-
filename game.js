@@ -65,10 +65,12 @@ function applySaved() {   // the parts that read this browser's saves when the p
   if (net.open && myRoom) sendProfile();
 }
 const SAVE_KEY = 'gilla.profile';
+const randomHex = n => [...crypto.getRandomValues(new Uint8Array(n))].map(b => b.toString(16).padStart(2, '0')).join('');
 const profile = (() => {
   let p = {}; try { p = JSON.parse(localStorage.getItem(SAVE_KEY) || '{}'); } catch { }
   const digit = v => Math.max(0, Math.min(9, v | 0));
-  return {
+  const made = {
+    pid: /^[0-9a-f]{32}$/.test(p.pid || '') ? p.pid : randomHex(16),   // your player id: 128 random bits, kept on this device
     name: typeof p.name === 'string' && p.name ? p.name : 'APE' + Math.floor(100 + Math.random() * 900),
     rgb: Array.isArray(p.rgb) && p.rgb.length === 3 ? p.rgb.map(digit) : [6, 4, 3],
     room: typeof p.room === 'string' ? p.room : '',
@@ -77,6 +79,8 @@ const profile = (() => {
     smoothSpeed: Number.isInteger(p.smoothSpeed) ? digit(p.smoothSpeed) : 5,
     vrMove: p.vrMove === 1 ? 1 : 0,
   };
+  try { localStorage.setItem(SAVE_KEY, JSON.stringify({ ...p, ...made })); } catch { }   // so the id survives even if nothing else is saved
+  return made;
 })();
 function saveProfile() { try { localStorage.setItem(SAVE_KEY, JSON.stringify(profile)); } catch { } accountPut(SAVE_KEY, profile); }
 const colorHex = () => '#' + profile.rgb.map(v => Math.round(v / 9 * 255).toString(16).padStart(2, '0')).join('');
@@ -2071,7 +2075,7 @@ const posOf = u => new V3(...u.pos);
 //      level, coins, account) on the left, your room (code, public or private, players, online) on the right.
 //      Same keyboard as ever: UP / DOWN change the page; the rest work on the page you're on.
 const os = { page: 0, typed: '', typedName: '', channel: 0, message: '', messageUntil: 0, punching: store('gilla.punching') ?? true, pick: -1 };
-const OS_PAGES = ['ROOM', 'COLOR', 'SETTINGS', 'NAME'];
+const OS_PAGES = ['ROOM', 'COLOR', 'SETTINGS', 'NAME', 'PLAYER ID'];
 let osRooms = [], osRoomMax = 10;   // (the server's public rooms, busiest first, with each one's count: from its pong)
 const G4 = v => [v, v, v, 255];
 const OS = {
@@ -2105,7 +2109,7 @@ class Computer {
     });
     P.fill(80, 34, 1, 146, OS.Line);
     // the page itself, and its keys under it
-    const page = OS_PAGES[os.page], keys = page === 'ROOM' ? this.drawRoom(room, max) : page === 'COLOR' ? this.drawColour() : page === 'SETTINGS' ? this.drawSettings() : this.drawName();
+    const page = OS_PAGES[os.page], keys = page === 'ROOM' ? this.drawRoom(room, max) : page === 'COLOR' ? this.drawColour() : page === 'SETTINGS' ? this.drawSettings() : page === 'PLAYER ID' ? this.drawPlayerId() : this.drawName();
     if (msg) P.line(t, 196, 172, msg, { bold: true, scale: 1, colours: OS.White }, true);   // (a short word now and then: NAME SAVED, ROOM FULL)
     // the corners: you (left), your room (right)
     P.fill(8, 188, 304, 1, OS.Line);
@@ -2167,6 +2171,17 @@ class Computer {
     row(124, 'PUNCHING'); this.choices(170, 124, ['ON', 'OFF'], os.punching ? 0 : 1, true);
     row(152, 'VR MOVE'); this.choices(170, 152, ['ARMS', 'STICK'], profile.vrMove, true);
     return 'OPT1-3 TURN  LEFT/RIGHT 45/90  0-9 SPEED  J VR MOVE  ENTER PUNCH';
+  }
+  drawPlayerId() {
+    const P = this.pix, t = TEXT;
+    this.label(90, 36, 'YOUR PLAYER ID');
+    const groups = profile.pid.toUpperCase().match(/.{4}/g);   // 32 characters: eight groups of four
+    [groups.slice(0, 4), groups.slice(4, 8)].forEach((row, i) => {
+      const text = row.join('-'), scale = t.measure(text, 2) <= 222 ? 2 : 1;
+      P.line(t, 90, 56 + i * 24, text, { bold: true, scale, colours: OS.White });
+    });
+    this.label(90, 110, 'KEEP IT. IT IS YOURS ON THIS DEVICE');
+    return 'NO KEYS ON THIS PAGE';
   }
   drawName() {
     const P = this.pix, t = TEXT;
@@ -11818,7 +11833,7 @@ const net = {
     if (message.t === 'room') { if (roomCodeOf(message.room) !== this.code) { this.manualOff = false; this.wantJoin = true; this.leave(); this.connect(); } return; }
     if (this.open && this.channel) this.channel.send(message);
   },
-  hello() { this.send({ t: 'hello', name: profile.name, color: colorHex(), room: profile.room, lv: Level.Level, cos: Wear.list() }); if (micStream) this.send({ t: 'mute', muted: micMuted }); },
+  hello() { this.send({ t: 'hello', pid: profile.pid, name: profile.name, color: colorHex(), room: profile.room, lv: Level.Level, cos: Wear.list() }); if (micStream) this.send({ t: 'mute', muted: micMuted }); },
   join() { this.manualOff = false; this.wantJoin = true; if (this.open) this.hello(); else this.connect(); },
 };
 

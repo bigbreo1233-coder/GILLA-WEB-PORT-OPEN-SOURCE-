@@ -36,8 +36,15 @@ function playerTitle(conn) {
   if (conn?.isOwner) return 'OWNER';
   return String(conn?.username || '').toLowerCase() === 'dankyyt' ? 'OWNERS FRIEND' : '';
 }
+const PID = /^[0-9a-f]{32}$/;
+function pidFor(raw, self) {   // a player's id: the one they sent, unless someone else here already has it
+  const wanted = typeof raw === 'string' && PID.test(raw) ? raw : '';
+  if (wanted && ![...players.values()].some(q => q !== self && q.pid === wanted)) return wanted;
+  if (self && self.pid) return self.pid;
+  return [...crypto.getRandomValues(new Uint8Array(16))].map(b => b.toString(16).padStart(2, '0')).join('');
+}
 function publicPlayer(p) {
-  return { id: p.id, name: p.name, color: p.color, lv: p.lv, cos: p.cos, muted: p.muted, morph: p.morph, inv: p.inv, giant: p.giant, mon: p.mon, title: playerTitle(p.conn) };
+  return { id: p.id, pid: p.pid, name: p.name, color: p.color, lv: p.lv, cos: p.cos, muted: p.muted, morph: p.morph, inv: p.inv, giant: p.giant, mon: p.mon, title: playerTitle(p.conn) };
 }
 function roomPlayers(code, exceptConnId) {
   return [...players.values()].filter(p => p.room === code && p.connId !== exceptConnId);
@@ -180,6 +187,7 @@ function joinPlayer(conn, input, room) {
   const p = old || { id: nextPlayerId++, connId: conn.id, conn, joinedAt: Date.now(), room: code, topic, stateAt: 0, msgAt: 0, msgCount: 0 };
   if (isNew && nextPlayerId > 2147480000) nextPlayerId = 1;
   p.conn = conn;
+  p.pid = pidFor(input.pid, p);
   if (oldRoom && oldRoom !== code) { p.lastState = null; p.lastDeath = null; }
   p.room = code;
   p.topic = topic;
