@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { MeshBVH } from 'three-mesh-bvh';
 import { Reflector } from 'three/addons/objects/Reflector.js';
+import { createRoomHost } from './host.js';
 
 const ASSET_BASE = String(window.GILLA_ASSET_BASE || 'assets/').replace(/\/?$/, '/');
 
@@ -11707,55 +11708,120 @@ function offlineNote(why) {   // (once a minute at most, and only while playing)
   if (!playing || performance.now() - offlineAt < 60000) return; offlineAt = performance.now();
   try { Toast.show(1, why === 'refused' ? 'NOT CONNECTED' : 'NO GAME SERVER', why === 'refused' ? 'THE GAME SERVER DOES NOT ALLOW THIS WEBSITE - YOUR SAVED GAME IS SAFE' : 'TRYING AGAIN - YOUR SAVED GAME LOADS WHEN IT IS BACK', true); } catch { }
 }
+// ===== Rooms over PeerJS. A room is the peer id gilla-<code>: whoever gets that id hosts it (runs the room's
+// logic in their browser, see host.js) and everyone else connects to them with a random id.
+const PEER_ROOM = { gen: 0, peer: null, host: null };
+function roomCodeOf(value) {   // the same clean-up the room server always used
+  const clean = String(value ?? '').trim().toUpperCase().replace(/[^A-Z0-9_-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 28);
+  return clean || 'PUBLIC';
+}
+const peerIdOf = code => 'gilla-' + code.toLowerCase();
+function openPeer(id) {   // resolves an open Peer, or null if the id is taken / the broker can't be reached
+  return new Promise(resolve => {
+    let peer;
+    try { peer = id ? new Peer(id) : new Peer(); } catch { resolve(null); return; }
+    let opened = false;
+    const timer = setTimeout(() => { if (!opened) { try { peer.destroy(); } catch { } resolve(null); } }, 20000);
+    peer.on('open', () => { opened = true; clearTimeout(timer); resolve(peer); });
+    peer.on('error', e => {   // only while still opening; after that the caller owns the errors
+      if (opened) return;
+      clearTimeout(timer); try { peer.destroy(); } catch { }
+      if (e.type !== 'unavailable-id') console.warn('peer', e.type, e.message);
+      resolve(null);
+    });
+  });
+}
 const net = {
-  ws: null, channel: null, open: false, finding: false, wantJoin: false, manualOff: false,
+  ws: null, channel: null, open: false, finding: false, wantJoin: false, manualOff: false, code: '', hosting: false,
   connect() {
+    const code = roomCodeOf(profile.room);
+    if ((this.open || this.finding) && this.code !== code) this.leave();   // a different room: let go of this one first
     if (this.open || this.finding || this.manualOff) return;
-    if (!window.WebsimSocket?.joinRoom) { offlineNote('down'); return; }
-    this.finding = true;
+    if (typeof Peer === 'undefined') { offlineNote('down'); return; }
+    this.code = code; this.finding = true;
     const owner = this;
     this.ws = {
       get readyState() { return owner.open ? 1 : owner.finding ? 0 : 3; },
-      close() {
-        owner.manualOff = true; owner.wantJoin = false; owner.open = false;
-        const active = owner.channel; owner.channel = null;
-        if (active) active.leave();
-      },
+      close() { owner.manualOff = true; owner.wantJoin = false; owner.leave(); },
     };
-    window.WebsimSocket.joinRoom().then(channel => {
-      this.finding = false;
-      if (this.manualOff) { channel.leave(); return; }
-      this.channel = channel;
-      this.open = true;
-      myArea = '';
-      channel.onmessage = event => {
-        let message;
-        try { message = JSON.parse(event.data); } catch { return; }
-        onNet(message);
-      };
-      channel.onreconnect = () => {
-        this.open = true; myId = 0; myArea = '';
-        for (const id of [...remotes.keys()]) removePeer(id);
-        if (this.wantJoin) this.hello();
-      };
-      channel.onclose = event => {
-        this.open = false; this.finding = false; this.channel = null;
-        for (const id of [...remotes.keys()]) removePeer(id);
-        redrawComputers();
-        if (!this.manualOff) offlineNote(event?.code === 1008 ? 'refused' : 'down');
-      };
-      if (this.wantJoin) this.hello();
-      redrawComputers();
-    }).catch(error => {
-      this.finding = false; this.open = false; this.channel = null;
-      console.warn('multiplayer connection', error);
-      if (!this.manualOff) offlineNote('down');
+    this.attach(code, PEER_ROOM.gen);
+  },
+  attach(code, gen) {   // try to host the room; if its id is already taken, join whoever has it
+    const stale = () => gen !== PEER_ROOM.gen || this.manualOff;
+    openPeer(peerIdOf(code)).then(peer => {
+      if (stale()) { if (peer) try { peer.destroy(); } catch { } return; }
+      if (peer) this.startHosting(code, peer, gen);
+      else this.joinHost(code, peerIdOf(code), gen);
     });
   },
-  send(message) { if (this.open && this.channel) this.channel.send(message); },
+  startHosting(code, peer, gen) {
+    PEER_ROOM.peer = peer; this.hosting = true;
+    const host = createRoomHost(code, message => queueMicrotask(() => onNet(message)));   // the host is also a player
+    PEER_ROOM.host = host;
+    this.channel = { send: message => host.fromLocal(message), leave: () => { } };
+    this.open = true; this.finding = false; myArea = '';
+    peer.on('connection', dataConnection => { if (gen === PEER_ROOM.gen) host.acceptRemote(dataConnection); else dataConnection.close(); });
+    peer.on('disconnected', () => { if (PEER_ROOM.peer === peer) { try { peer.reconnect(); } catch { } } });   // not after we destroy it on purpose
+    peer.on('error', e => console.warn('room host', e.type, e.message));
+    if (this.wantJoin) this.hello();
+    redrawComputers();
+  },
+  joinHost(code, hostId, gen) {
+    const stale = () => gen !== PEER_ROOM.gen || this.manualOff;
+    openPeer(null).then(peer => {
+      if (!peer) { this.retry(code, gen); return; }
+      if (stale()) { try { peer.destroy(); } catch { } return; }
+      PEER_ROOM.peer = peer;
+      const dataConnection = peer.connect(hostId, { reliable: true });
+      let done = false;
+      const lost = () => {   // the host went away, or was never there: start again
+        if (done) return; done = true;
+        if (PEER_ROOM.peer === peer) { PEER_ROOM.peer = null; try { peer.destroy(); } catch { } }
+        if (stale()) return;
+        this.channel = null; this.open = false;
+        for (const id of [...remotes.keys()]) removePeer(id);
+        redrawComputers();
+        if (!this.manualOff) offlineNote('down');
+        this.retry(code, gen);
+      };
+      dataConnection.on('open', () => {
+        if (stale()) { try { dataConnection.close(); } catch { } return; }
+        this.channel = {
+          send: message => { if (dataConnection.open) dataConnection.send(JSON.stringify(message)); },
+          leave: () => { try { dataConnection.close(); } catch { } },
+        };
+        this.open = true; this.finding = false; myArea = '';
+        if (this.wantJoin) this.hello();
+        redrawComputers();
+      });
+      dataConnection.on('data', raw => { let m; try { m = JSON.parse(raw); } catch { return; } onNet(m); });
+      dataConnection.on('close', lost);
+      dataConnection.on('error', lost);
+      peer.on('error', lost);
+    });
+  },
+  retry(code, gen) {
+    if (gen !== PEER_ROOM.gen || this.manualOff) return;
+    this.finding = true;
+    setTimeout(() => { if (gen === PEER_ROOM.gen && !this.manualOff) this.attach(code, gen); }, 3000);
+  },
+  leave() {   // drop the room (or hosting it) and forget any attempt still in flight
+    PEER_ROOM.gen++;
+    if (PEER_ROOM.host) { try { PEER_ROOM.host.close(); } catch { } PEER_ROOM.host = null; }
+    const dropped = PEER_ROOM.peer; PEER_ROOM.peer = null;   // clear first: destroy() reports 'disconnected' and we must not reconnect
+    if (dropped) { try { dropped.destroy(); } catch { } }
+    this.channel = null; this.open = false; this.finding = false; this.hosting = false;
+    for (const id of [...remotes.keys()]) removePeer(id);
+    redrawComputers();
+  },
+  send(message) {
+    if (message.t === 'room') { if (roomCodeOf(message.room) !== this.code) { this.manualOff = false; this.wantJoin = true; this.leave(); this.connect(); } return; }
+    if (this.open && this.channel) this.channel.send(message);
+  },
   hello() { this.send({ t: 'hello', name: profile.name, color: colorHex(), room: profile.room, lv: Level.Level, cos: Wear.list() }); if (micStream) this.send({ t: 'mute', muted: micMuted }); },
   join() { this.manualOff = false; this.wantJoin = true; if (this.open) this.hello(); else this.connect(); },
 };
+
 function addPeer(info) {
   if (info.id === myId || remotes.has(info.id)) return;
   const r = new RemoteApe(info); remotes.set(info.id, r);

@@ -14,3 +14,14 @@ GILLA WEB PORT - HOW TO RUN
    If you have an assets/ folder (with map.json, cells/, dyn/, tex/, lm/), put it next
    to index.html and set GILLA_ASSET_BASE = 'assets/' in config.js. A missing map.json
    then shows "ADD /ASSETS/MAP.JSON" right away.
+
+MULTIPLAYER (PeerJS)
+- Every room is a PeerJS id: gilla-<room code> (the room you set in the game, e.g. gilla-PUBLIC).
+- The first player to open a room becomes its host: their browser runs the room logic (host.js)
+  and everyone else connects to them directly. The host plays too.
+- If the host leaves, the next player to reconnect takes over the room. Room state (positions,
+  mode votes in progress) starts again, but the rest carries on.
+- Needs internet access to reach the PeerJS signalling server (0.peerjs.com) and STUN servers.
+- Some networks block the direct connections players need. Those players won't be able to join.
+- Account features that used to come from Websim (owner titles, Websim names) aren't available.
+- server.js is no longer used.
