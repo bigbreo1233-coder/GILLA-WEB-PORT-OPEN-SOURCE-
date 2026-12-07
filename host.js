@@ -188,6 +188,9 @@ function joinPlayer(conn, input, room) {
   if (isNew && nextPlayerId > 2147480000) nextPlayerId = 1;
   p.conn = conn;
   p.pid = pidFor(input.pid, p);
+  conn.isOwner = OWNER_PIDS.has(p.pid);
+  if (conn.isOwner) conn.send({ t: 'owner', on: true, role: 'owner' });
+  if (NO_MODS.has(p.pid)) conn.send({ t: 'noMods', on: true });
   if (oldRoom && oldRoom !== code) { p.lastState = null; p.lastDeath = null; }
   p.room = code;
   p.topic = topic;
@@ -392,6 +395,47 @@ function makeConn(id, send, close) {
 
 let nextConnId = 1;
 
+// ---- the owner. These player ids (see the PLAYER ID page) get the owner menu; only their connections may send owner actions.
+const OWNER_PIDS = new Set(['123b9763e8c33880bcfe63f24e15f2cf']);
+const OWNER_ONLY = new Set(['eventStart', 'eventStop', 'massacreCut', 'mayhemHit', 'mods']);
+const isOwnerType = t => t.startsWith('owner') || OWNER_ONLY.has(t);
+const BANNED = new Set();     // player ids the owner banned from this room
+const NO_MODS = new Set();    // player ids whose mod menu the owner took away
+
+// What an owner action does. Targets are found by their room id (input.id); the message goes to everyone unless it is for the target alone.
+function ownerAction(conn, input) {
+  const me = players.get(conn.id);
+  if (!me) return;
+  const target = playersById.get(Number(input.id));
+  const to = message => { if (target) target.conn.send(message); };
+  const all = message => realtimeRoom.publish(me.topic, message);
+  switch (input.t) {
+    case 'ownerKick':
+      if (target) { to({ t: 'kicked', by: me.name }); target.conn.close(4001, 'kicked'); }
+      break;
+    case 'ownerBan':
+      if (target) { BANNED.add(target.pid); to({ t: 'banned', why: String(input.why || 'BANNED BY THE OWNER').slice(0, 60) }); target.conn.close(4003, 'banned'); }
+      break;
+    case 'ownerNoMods':
+      if (target) {
+        const on = !NO_MODS.has(target.pid);
+        if (on) NO_MODS.add(target.pid); else NO_MODS.delete(target.pid);
+        to({ t: 'noMods', on });
+      }
+      break;
+    case 'ownerFreeze': all({ t: 'freeze', id: target && target.id, s: 6 }); break;
+    case 'ownerTk': all({ t: 'tk', id: target && target.id, on: input.on, by: me.id, v: input.v }); break;
+    case 'ownerTkPos': all({ t: 'tkPos', id: target && target.id, p: input.p }); break;
+    case 'ownerHit': all({ t: 'hit', id: target && target.id, v: input.v, at: input.at, from: me.id }); break;
+    case 'ownerDeath': all({ t: 'smite', id: target && target.id }); break;
+    case 'ownerCut': all({ t: 'cutYou', id: target && target.id, at: input.at, v: input.v, n: input.n }); break;
+    case 'ownerTool': all({ t: 'ownerTool', id: me.id, tool: input.tool, left: input.left }); break;
+    case 'eventStart': all({ t: 'event', kind: String(input.kind || ''), left: Math.max(0, Number(input.minutes) || 0) * 60000, by: me.name }); break;
+    case 'eventStop': all({ t: 'event', kind: '', left: 0, by: '' }); break;
+    default: all({ ...input, from: me.id });   // mods, massacreCut, mayhemHit: passed on to the room
+  }
+}
+
 // Starts hosting `code`. deliverLocal(message) gets the messages for the host's own player.
 // Returns { acceptRemote(dataConnection), fromLocal(message), close() }.
 export function createRoomHost(code, deliverLocal) {
@@ -412,6 +456,8 @@ export function createRoomHost(code, deliverLocal) {
     }
     if (!input || typeof input !== 'object' || typeof input.t !== 'string') return;
     if (input.t === 'room') return;                       // room switches are handled by the guest by reconnecting
+    if (input.t === 'hello' && BANNED.has(String(input.pid || ''))) { conn.send({ t: 'banned', why: 'BANNED BY THE OWNER' }); conn.close(4003, 'banned'); return; }
+    if (isOwnerType(input.t)) { if (conn.isOwner) ownerAction(conn, input); return; }
     if (input.t === 'hello') input = { ...input, room: HOST_ROOM };   // this host only serves its own room
     try { Promise.resolve(room.onMessage(conn, input, realtimeRoom)).catch(error => console.error('room message', error)); }
     catch (error) { console.error('room message', error); }

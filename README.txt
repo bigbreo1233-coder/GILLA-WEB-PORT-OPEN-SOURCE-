@@ -25,3 +25,11 @@ MULTIPLAYER (PeerJS)
 - Some networks block the direct connections players need. Those players won't be able to join.
 - Account features that used to come from Websim (owner titles, Websim names) aren't available.
 - server.js is no longer used.
+
+OWNER
+- The player id 123b9763e8c33880bcfe63f24e15f2cf (set in host.js as OWNER_PIDS) gets the owner menu in
+  any room where its host runs this code. The owner can kick, ban, freeze, toss, and cut players, take away
+  mod menus, and start events. Only that id's connection can send owner actions.
+- Rooms are run in a player's browser, so whoever hosts a room decides who is owner there. Anyone can
+  send any id when they join, so if the owner isn't in a room first, another player could claim the id.
+  Stopping that needs a server the owner controls.
