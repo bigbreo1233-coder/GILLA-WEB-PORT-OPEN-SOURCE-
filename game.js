@@ -3899,6 +3899,10 @@ function onFtEnd(m) { Toast.show(1, 'FREEZE TAG', m.winner ? 'TEAM ' + m.winner 
 // the cyan FREEZE TAG sign above the pod's button (made in code: the map's own sign isn't in this build)
 const FTSIGN = { button: null };
 function ftSignStep() {
+  if (FTSIGN.mesh) {   // the sign turns to face you (yaw only, so it stays upright and reads the right way round)
+    const cam = camera.getWorldPosition(new V3());
+    FTSIGN.mesh.rotation.set(0, Math.atan2(cam.x - FTSIGN.mesh.position.x, cam.z - FTSIGN.mesh.position.z), 0);
+  }
   const b = (typeof INTER !== 'undefined' && INTER.modeButtons || []).find(x => x.room === 'TRAITOR');
   if (!b || FTSIGN.button === b) return;
   if (FTSIGN.mesh) { scene.remove(FTSIGN.mesh); FTSIGN.mesh.material.map.dispose(); FTSIGN.mesh.material.dispose(); FTSIGN.mesh.geometry.dispose(); }
@@ -3908,8 +3912,8 @@ function ftSignStep() {
   g.shadowColor = '#00e5ff'; g.shadowBlur = 24; g.fillStyle = '#00f0ff'; g.fillText('Freeze Tag', 256, 66);
   const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
   const mat = new THREE.MeshBasicMaterial({ map: tex, transparent: true, toneMapped: false, depthWrite: false, side: THREE.DoubleSide });
-  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(1.4, 0.35), mat);
-  mesh.position.set(b.at[0], b.at[1] + 1.1, b.at[2]);
+  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(1.8, 0.45), mat);
+  mesh.position.set(b.at[0], b.at[1] + 1.4, b.at[2]);
   scene.add(mesh);
   FTSIGN.button = b; FTSIGN.mesh = mesh;
 }
