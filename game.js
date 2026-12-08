@@ -7697,8 +7697,13 @@ function showToolModels(dt) {
   for (const [k, o] of Object.entries(OWNER.objs)) if (!k.startsWith('L_')) o.visible = k === want && !DEATH.on;
   if (want && !OWNER.objs[want]) { OWNER.objs[want] = want === 'knife' ? knifeModel() : isGun(want) ? gunModel(want) : want === 'tk' ? gauntletModel(0xb06cff) : hammerModel(want); scene.add(OWNER.objs[want]); }
   const xrNow = renderer.xr.isPresenting, sk = (clock.t - SLASH.at) / 0.24, slashing = want === 'knife' && !xrNow && !DEATH.on && sk >= 0 && sk <= 1;
-  const flying = want === 'ownerHammer' && clock.t - (OWNER.summonAt ?? -9) < 0.4;   // the owner hammer flies from the sky into your hand
-  if (flying) { const o = OWNER.objs.ownerHammer, P = toolPose(1), k = (clock.t - OWNER.summonAt) / 0.4, e = 1 - (1 - k) ** 3; o.position.copy(OWNER.summonFrom).lerp(P.p, e); o.quaternion.copy(P.q); }
+  const flying = want === 'ownerHammer' && clock.t - (OWNER.summonAt ?? -9) < OWNER_FLY_SECS;   // the owner hammer flies in from far away into your hand
+  if (flying) {
+    const o = OWNER.objs.ownerHammer, P = toolPose(1), k = (clock.t - OWNER.summonAt) / OWNER_FLY_SECS, e = 1 - (1 - k) ** 3;
+    o.position.copy(OWNER.summonFrom).lerp(P.p, e);
+    const spin = new Q().setFromAxisAngle(new V3(0, 1, 0), (1 - e) * Math.PI * 8);   // it spins as it comes, and settles into your hand
+    o.quaternion.copy(P.q).multiply(spin);
+  }
   if (want && !DEATH.on && !flying) { const o = OWNER.objs[want]; if (slashing) slashPose(o); else if (!(xrNow && localApe && (isGun(want) ? toolGrip(localApe, 'R', o) : knifeGrip(localApe, 'R', o)))) { const P = toolPose(1); if (HAMMER_WHY[want]) hammerPC(o, P); else { o.position.copy(P.p); o.quaternion.copy(P.q); o.scale.setScalar(1); o.updateMatrixWorld(true); } } }
   if (!xrNow) updateTrail(slashing ? OWNER.objs.knife : null, slashing && sk < 0.6);
   const lt = leftTool();
@@ -7772,6 +7777,7 @@ function ownerBan(r, why) {
 // ---- the owner hammer: enabled in the menu, it's not there until you hold grip. Then lightning strikes around you
 // and it flies into your hand. It kicks like the kick hammer, and it's gold.
 const LIGHTNING = [];
+const OWNER_FLY_SECS = 1.1;
 function ownerHammerStep() {
   const armed = !!MOD.ownerHammer && toolsOn() && !DEATH.on;
   const gripping = xrGrip[0] > 0.6 || xrGrip[1] > 0.6 || keys.has('KeyE');
@@ -7779,7 +7785,7 @@ function ownerHammerStep() {
   else if (!OWNER.hammerOut) {
     OWNER.hammerOut = true; OWNER.summonAt = clock.t;
     const head = headWorld(), fwd = new V3(0, 0, -1).applyQuaternion(headWorldQ());
-    OWNER.summonFrom = head.clone().addScaledVector(fwd, 3).add(new V3(0, 1.5, 0));
+    OWNER.summonFrom = head.clone().addScaledVector(fwd, 16).add(new V3(0, 9, 0));   // far out and high up, it falls in
     spawnLightning(head);
   }
   for (const b of LIGHTNING.filter(b => clock.t > b.until)) { scene.remove(b.line); b.line.geometry.dispose(); LIGHTNING.splice(LIGHTNING.indexOf(b), 1); }
