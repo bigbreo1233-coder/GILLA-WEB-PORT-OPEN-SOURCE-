@@ -342,6 +342,7 @@ const room = {
       return;
     }
     if (input.t === 'morph' || input.t === 'powers' || input.t === 'mako' || input.t === 'makoCaught') {
+      if (input.t === 'morph') p.morph = typeof input.k === 'string' ? input.k : '';   // so players who join later see it
       const msg = { ...input, id: p.id, from: p.id };
       if (JSON.stringify(msg).length <= 45000) realtimeRoom.publish(p.topic, msg, { except: [conn.id] });
       return;
@@ -376,7 +377,7 @@ const realtimeRoom = {
 function makeConn(id, send, close) {
   return {
     id, username: '', isOwner: false, dead: false, topics: new Set(),
-    grants: new Set(), givenTo: [], bannedByMe: new Set(), givenOwner: new Set(),
+    grants: new Set(), givenTo: [], bannedByMe: new Set(), givenOwner: new Set(), cheesed: new Set(), frozen: new Set(),
     send(message) { if (!this.dead) send(message); },
     subscribe(topic) { this.topics.add(topic); },
     unsubscribe(topic) { this.topics.delete(topic); },
@@ -394,7 +395,7 @@ const BANNED = new Set();     // player ids the owner banned from this room
 const NO_MODS = new Set();    // player ids whose mod menu the owner took away
 
 const GIVE_KINDS = ['kickHammer', 'banHammer', 'deathHammer', 'knife', 'pistol', 'shotgun'];
-const HAMMER_OF = { ownerBan: 'banHammer', ownerKick: 'kickHammer', ownerDeath: 'deathHammer' };
+const HAMMER_OF = { ownerBan: 'banHammer', ownerKick: 'kickHammer', ownerDeath: 'deathHammer', ownerFreezeHammer: 'freezeHammer' };
 
 // The owner's toggles on another player (ownerGrant): kick, ban, owner status, or a tool.
 function ownerGrantAction(conn, input) {
@@ -414,6 +415,12 @@ function ownerGrantAction(conn, input) {
     else { conn.givenOwner.delete(target.conn); target.conn.send({ t: 'owner', on: false }); }
     return;
   }
+  if (what === 'freeze') {   // held until the owner turns it off
+    if (on) conn.frozen.add(target); else conn.frozen.delete(target);
+    realtimeRoom.publish(me.topic, { t: 'freeze', id: target.id, hold: on, off: !on });
+    return;
+  }
+  if (what === 'cheese') { target.conn.send({ t: 'grant', kind: 'cheese', on }); if (on) conn.cheesed.add(target.conn); else conn.cheesed.delete(target.conn); return; }
   if (!GIVE_KINDS.includes(what)) return;
   if (on) { target.conn.grants.add(what); conn.givenTo.push({ conn: target.conn, kind: what }); }
   else { target.conn.grants.delete(what); conn.givenTo = conn.givenTo.filter(g => !(g.conn === target.conn && g.kind === what)); }
@@ -424,7 +431,10 @@ function revokeOwnerGrants(conn) {
   for (const pid of conn.bannedByMe) BANNED.delete(pid);
   for (const g of conn.givenTo) { g.conn.grants.delete(g.kind); if (!g.conn.dead) g.conn.send({ t: 'grant', kind: g.kind, on: false }); }
   for (const t of conn.givenOwner) { t.isOwner = false; if (!t.dead) t.send({ t: 'owner', on: false }); }
-  conn.givenTo = []; conn.bannedByMe.clear(); conn.givenOwner.clear();
+  for (const t of conn.cheesed) if (!t.dead) t.send({ t: 'grant', kind: 'cheese', on: false });
+  for (const t of conn.frozen) realtimeRoom.publish(t.topic, { t: 'freeze', id: t.id, off: true });
+  conn.frozen.clear();
+  conn.givenTo = []; conn.bannedByMe.clear(); conn.givenOwner.clear(); conn.cheesed.clear();
 }
 
 // What an owner action does. Targets are found by their room id (input.id); the message goes to everyone unless it is for the target alone.
@@ -453,6 +463,11 @@ function ownerAction(conn, input) {
     case 'ownerTkPos': all({ t: 'tkPos', id: target && target.id, p: input.p }); break;
     case 'ownerHit': all({ t: 'hit', id: target && target.id, v: input.v, at: input.at, from: me.id }); break;
     case 'ownerDeath': all({ t: 'smite', id: target && target.id }); break;
+    case 'ownerFreezeHammer':   // a hit freezes them; the next hit lets them go
+      if (!target) break;
+      if (conn.frozen.has(target)) { conn.frozen.delete(target); all({ t: 'freeze', id: target.id, off: true }); }
+      else { conn.frozen.add(target); all({ t: 'freeze', id: target.id, hold: true, off: false }); }
+      break;
     case 'ownerCut': all({ t: 'cutYou', id: target && target.id, at: input.at, v: input.v, n: input.n }); break;
     case 'ownerTool': all({ t: 'ownerTool', id: me.id, tool: input.tool, left: input.left }); break;
     case 'eventStart': all({ t: 'event', kind: String(input.kind || ''), left: Math.max(0, Number(input.minutes) || 0) * 60000, by: me.name }); break;

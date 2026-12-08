@@ -3837,7 +3837,7 @@ function setSize(s) {   // the rig scaled (what you see), the collider and the r
 // ---- the owner's PLAYERS page: a button per player, and a page of toggles for that player.
 // The toggles go away when you leave the room (playersLeft) and the host undoes them when you disconnect.
 const PLAYERS = { view: null, on: new Map() };
-const GIVE_OPTIONS = [['Ban', 'ban'], ['Kick', 'kick'], ['Give Kick Hammer', 'kickHammer'], ['Give Ban Hammer', 'banHammer'], ['Give Death Hammer', 'deathHammer'], ['Give Knife', 'knife'], ['Give Gun', 'pistol'], ['Give Shotgun', 'shotgun'], ['Give Owner menu', 'owner']];
+const GIVE_OPTIONS = [['Ban', 'ban'], ['Kick', 'kick'], ['Give Kick Hammer', 'kickHammer'], ['Give Ban Hammer', 'banHammer'], ['Give Death Hammer', 'deathHammer'], ['Give Knife', 'knife'], ['Give Gun', 'pistol'], ['Give Shotgun', 'shotgun'], ['Give Owner menu', 'owner'], ['Freeze', 'freeze'], ['Cheesepullify', 'cheese']];
 function playersPage() {
   if (PLAYERS.view === null) {
     const list = [...remotes.values()].sort((a, b) => String(a.name).localeCompare(String(b.name)));
@@ -7394,12 +7394,12 @@ function monkeyCarry(xr) {   // on a PC or a phone your hand would drag it along
 //       else goes through the server, which checks it's really the owner (or a knife's holder) first.
 const KNIFE = { inHand: -1, owner: false, traitor: false, map: [], myObj: null, seed: 0, round: -1, map_: -1, cutAt: new Map(), hitAt: new Map() };
 const OWNER = { on: false, tool: null, prev: {}, beam: null, tk: null, tkSent: 0, freezeT: 0, swingAt: 0, objs: {} };
-const OWNER_ITEMS = [['Ban Hammer', 'banHammer'], ['Kick Hammer', 'kickHammer'], ['Death Hammer', 'deathHammer'], ['Punch Players', 'opPunch'], ['Knife', 'knife'], ['Pistol', 'pistol'], ['Shotgun', 'shotgun'], ['Freeze Ray', 'freezeRay'], ['Telekinesis', 'telekinesis'], ['Disable Mod Menu', 'noModsGun']];
+const OWNER_ITEMS = [['Ban Hammer', 'banHammer'], ['Kick Hammer', 'kickHammer'], ['Death Hammer', 'deathHammer'], ['Freeze Hammer', 'freezeHammer'], ['Punch Players', 'opPunch'], ['Knife', 'knife'], ['Pistol', 'pistol'], ['Shotgun', 'shotgun'], ['Freeze Ray', 'freezeRay'], ['Telekinesis', 'telekinesis'], ['Disable Mod Menu', 'noModsGun']];
 const MOD_ITEMS = [['Ban Hammer (1 Day)', 'banHammer'], ['Kick Hammer', 'kickHammer'], ['Knife', 'knife'], ['Freeze Ray', 'freezeRay'], ['Disable Mod Menu', 'noModsGun']];   // a moderator's page
 const MODELER_ITEMS = [['Kick Hammer', 'kickHammer'], ['Knife', 'knife'], ['Freeze Ray', 'freezeRay']];   // a modeler's page
 function roleItems() { return OWNER.role === 'mod' ? MOD_ITEMS : OWNER.role === 'modeler' ? MODELER_ITEMS : OWNER_ITEMS; }
-const RIGHT_TOOLS = ['banHammer', 'kickHammer', 'deathHammer', 'opPunch', 'knife', 'pistol', 'shotgun'], LEFT_TOOLS = ['freezeRay', 'telekinesis', 'noModsGun'];
-const HAMMER_WHY = { banHammer: 'BAN HAMMER', kickHammer: 'KICK HAMMER', deathHammer: 'DEATH HAMMER' };
+const RIGHT_TOOLS = ['banHammer', 'kickHammer', 'deathHammer', 'freezeHammer', 'opPunch', 'knife', 'pistol', 'shotgun'], LEFT_TOOLS = ['freezeRay', 'telekinesis', 'noModsGun'];
+const HAMMER_WHY = { banHammer: 'BAN HAMMER', kickHammer: 'KICK HAMMER', deathHammer: 'DEATH HAMMER', freezeHammer: 'FREEZE HAMMER' };
 const LEFT_COLOUR = { freezeRay: 0x8ff0ff, telekinesis: 0x9b3dff, noModsGun: 0xff3b6b };   // the gauntlet and its beam
 const NOMODS = { on: false };   // your mod menu's been taken away (by the owner or a mod)
 const BADGE = { role: '' };   // a modeler's badge (no tools)
@@ -7597,7 +7597,7 @@ function leftToolModel(kind) {   // freezeRay | telekinesis | noModsGun
 function placeLeftTool(o, pos, quat) { o.position.copy(pos); o.quaternion.copy(quat); o.updateMatrixWorld(true); }
 const HAMMER_TEX = {};   // kind -> its material (the user's hammer: one model, BAN in red or KICK in blue on it)
 function hammerMaterial(kind) {
-  const file = kind === 'kickHammer' ? 'hammer46_kick.jpg' : kind === 'deathHammer' ? 'hammer46_death.jpg' : 'hammer46_ban.jpg';
+  const file = kind === 'kickHammer' ? 'hammer46_kick.jpg' : kind === 'deathHammer' ? 'hammer46_death.jpg' : kind === 'freezeHammer' ? 'hammer46_freeze.jpg' : 'hammer46_ban.jpg';
   if (!HAMMER_TEX[file]) { const map = texLoader.load(ASSET_BASE + 'tex/' + file); map.colorSpace = THREE.SRGBColorSpace; map.anisotropy = 4; HAMMER_TEX[file] = new THREE.MeshMatcapMaterial({ matcap, map }); }
   return HAMMER_TEX[file];
 }
@@ -7752,7 +7752,11 @@ function ownerKick(r) {   // the KICK HAMMER: out of the game (they can come bac
   net.send({ t: 'ownerKick', id: r.id });
   sfxAt(pickOne(goreSounds('punch')), r.h.p, 1, 0.75, 0.85, 4, 40);
 }
-function hammerDown(r, kind) { if (kind === 'kickHammer') ownerKick(r); else if (kind === 'deathHammer') ownerDeath(r); else ownerBan(r, HAMMER_WHY[kind]); }
+function hammerDown(r, kind) { if (kind === 'kickHammer') ownerKick(r); else if (kind === 'deathHammer') ownerDeath(r); else if (kind === 'freezeHammer') ownerFreezeHammer(r); else ownerBan(r, HAMMER_WHY[kind]); }
+function ownerFreezeHammer(r) {   // the FREEZE HAMMER: freezes them, and the next hit lets them go
+  if (clock.t - OWNER.swingAt < 0.6) return; OWNER.swingAt = clock.t;
+  net.send({ t: 'ownerFreezeHammer', id: r.id }); sfxAt(pickOne(goreSounds('punch')), r.h.p, 1, 0.6, 0.7, 4, 40);
+}
 function ownerDeath(r) {   // the DEATH HAMMER: the bolt, and they're dead (no kick, no ban)
   if (clock.t - OWNER.swingAt < 0.6) return; OWNER.swingAt = clock.t;
   net.send({ t: 'ownerDeath', id: r.id }); sfxAt(pickOne(goreSounds('punch')), r.h.p, 1, 0.6, 0.7, 4, 40);
@@ -7906,6 +7910,16 @@ function onOwnerNet(m) {
     case 'ownerTool': { const r = remotes.get(m.id); if (r) { r.tool = m.tool || null; r.leftTool = m.left || null; } break; }
     case 'smite': { const r = remotes.get(m.id); smite(r); break; }
     case 'freeze':
+      if (m.off) {   // the owner turned the freeze toggle off
+        if (m.id === myId) VICTIM.frozenUntil = 0;
+        else { const r = remotes.get(m.id); if (r) { clearTimeout(r.icyTimer); setIcy(r, false); } }
+        break;
+      }
+      if (m.hold) {   // held until the owner turns it off
+        if (m.id === myId) { VICTIM.frozenUntil = Infinity; VICTIM.frozenAt = rig.position.clone(); sfx('audio/Shop_Sparkle.ogg', headWorld(), 0.8); haptic(0, 0.6, 300); haptic(1, 0.6, 300); }
+        else { const r = remotes.get(m.id); if (r) { clearTimeout(r.icyTimer); setIcy(r, true); } }
+        break;
+      }
       if (m.id === myId) { VICTIM.frozenUntil = clock.t + (m.s || 6); VICTIM.frozenAt = rig.position.clone(); sfx('audio/Shop_Sparkle.ogg', headWorld(), 0.8); haptic(0, 0.6, 300); haptic(1, 0.6, 300); }
       else { const r = remotes.get(m.id); if (r) { setIcy(r, true); clearTimeout(r.icyTimer); r.icyTimer = setTimeout(() => setIcy(r, false), (m.s || 6) * 1000); } }
       break;
@@ -8398,6 +8412,10 @@ function morphMenu() {   // the MORPH page: one at a time (a new one switches th
 }
 function onGrant(m) {   // the owner gave you a tool, or took it back
   const k = m.kind;
+  if (k === 'cheese') {   // the owner pulled you into cheese (or let you go)
+    MORPH.mine = m.on ? 'Cheesepulled' : null; ModMenu.apply(); net.send({ t: 'morph', k: MORPH.mine });
+    Toast.show(1, m.on ? 'YOU ARE CHEESEPULLED' : 'YOU ARE YOU AGAIN', '', false); if (ModMenu.open) ModMenu.draw(); return;
+  }
   if (m.on) { CARRY.kind = k; MOD[k] = true; Toast.show(1, 'THE OWNER GAVE YOU', String(k).toUpperCase(), false); }
   else { if (CARRY.kind === k) CARRY.kind = null; MOD[k] = false; Toast.show(1, 'TAKEN BACK', String(k).toUpperCase(), false); }
   if (ModMenu.open) ModMenu.draw();
