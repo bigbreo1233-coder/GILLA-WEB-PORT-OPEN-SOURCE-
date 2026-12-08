@@ -8772,7 +8772,7 @@ function daskClose(joined) {
   if (DASK.mesh) { scene.remove(DASK.mesh); DASK.mesh.geometry.dispose(); DASK.mesh = null; }
   if (DASK.laser) DASK.laser.visible = false;
   if (joined) {
-    const url = window.GILLA_DISCORD || 'https://discord.gg/FbDaJEgH2s';
+    const url = window.GILLA_DISCORD || 'https://discord.gg/YpDVn3Vzy4';
     if (META && !Coins.owned.has('SamuraiHat') && META.catalog.cosmetics.some(c => c.name === 'SamuraiHat')) { Coins.give(['SamuraiHat']); Wear.changed(); Toast.show(2, 'SAMURAI HAT', 'YOURS FOR JOINING THE DISCORD', false); }
     const go = () => { let w = null; try { w = window.open(url, '_blank'); if (w) w.opener = null; } catch { } if (!w) linkPanel(url); };
     const s = renderer.xr.getSession(); if (s) s.end().then(go, go); else go();
