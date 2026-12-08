@@ -376,6 +376,7 @@ const realtimeRoom = {
 function makeConn(id, send, close) {
   return {
     id, username: '', isOwner: false, dead: false, topics: new Set(),
+    grants: new Set(), givenTo: [], bannedByMe: new Set(), givenOwner: new Set(),
     send(message) { if (!this.dead) send(message); },
     subscribe(topic) { this.topics.add(topic); },
     unsubscribe(topic) { this.topics.delete(topic); },
@@ -391,6 +392,40 @@ const OWNER_ONLY = new Set(['eventStart', 'eventStop', 'massacreCut', 'mayhemHit
 const isOwnerType = t => t.startsWith('owner') || OWNER_ONLY.has(t);
 const BANNED = new Set();     // player ids the owner banned from this room
 const NO_MODS = new Set();    // player ids whose mod menu the owner took away
+
+const GIVE_KINDS = ['kickHammer', 'banHammer', 'deathHammer', 'knife', 'pistol', 'shotgun'];
+const HAMMER_OF = { ownerBan: 'banHammer', ownerKick: 'kickHammer', ownerDeath: 'deathHammer' };
+
+// The owner's toggles on another player (ownerGrant): kick, ban, owner status, or a tool.
+function ownerGrantAction(conn, input) {
+  const me = players.get(conn.id);
+  const target = playersById.get(Number(input.id));
+  if (!me || !target || target === me) return;
+  const on = !!input.on, what = input.what;
+  if (what === 'kick') { target.conn.send({ t: 'kicked', by: me.name }); target.conn.close(4001, 'kicked'); return; }
+  if (what === 'ban') {
+    if (on) { BANNED.add(target.pid); conn.bannedByMe.add(target.pid); target.conn.send({ t: 'banned', why: 'BANNED BY THE OWNER' }); target.conn.close(4003, 'banned'); }
+    else { BANNED.delete(target.pid); conn.bannedByMe.delete(target.pid); }
+    return;
+  }
+  if (what === 'owner') {
+    target.conn.isOwner = on;
+    if (on) { conn.givenOwner.add(target.conn); target.conn.send({ t: 'owner', on: true, role: 'owner' }); }
+    else { conn.givenOwner.delete(target.conn); target.conn.send({ t: 'owner', on: false }); }
+    return;
+  }
+  if (!GIVE_KINDS.includes(what)) return;
+  if (on) { target.conn.grants.add(what); conn.givenTo.push({ conn: target.conn, kind: what }); }
+  else { target.conn.grants.delete(what); conn.givenTo = conn.givenTo.filter(g => !(g.conn === target.conn && g.kind === what)); }
+  target.conn.send({ t: 'grant', kind: what, on });
+}
+// The owner left: everything they turned on goes away.
+function revokeOwnerGrants(conn) {
+  for (const pid of conn.bannedByMe) BANNED.delete(pid);
+  for (const g of conn.givenTo) { g.conn.grants.delete(g.kind); if (!g.conn.dead) g.conn.send({ t: 'grant', kind: g.kind, on: false }); }
+  for (const t of conn.givenOwner) { t.isOwner = false; if (!t.dead) t.send({ t: 'owner', on: false }); }
+  conn.givenTo = []; conn.bannedByMe.clear(); conn.givenOwner.clear();
+}
 
 // What an owner action does. Targets are found by their room id (input.id); the message goes to everyone unless it is for the target alone.
 function ownerAction(conn, input) {
@@ -447,7 +482,13 @@ export function createRoomHost(code, deliverLocal) {
     if (!input || typeof input !== 'object' || typeof input.t !== 'string') return;
     if (input.t === 'room') return;                       // room switches are handled by the guest by reconnecting
     if (input.t === 'hello' && BANNED.has(String(input.pid || ''))) { conn.send({ t: 'banned', why: 'BANNED BY THE OWNER' }); conn.close(4003, 'banned'); return; }
-    if (isOwnerType(input.t)) { if (conn.isOwner) ownerAction(conn, input); return; }
+    if (input.t === 'ownerGrant') { if (conn.isOwner) ownerGrantAction(conn, input); return; }
+    if (isOwnerType(input.t)) {
+      const allowed = conn.isOwner || (HAMMER_OF[input.t] && conn.grants.has(HAMMER_OF[input.t]))
+        || (input.t === 'ownerCut' && conn.grants.has('knife')) || (input.t === 'ownerTool' && conn.grants.size > 0);
+      if (allowed) ownerAction(conn, input);
+      return;
+    }
     if (input.t === 'hello') input = { ...input, room: HOST_ROOM };   // this host only serves its own room
     try { Promise.resolve(room.onMessage(conn, input, realtimeRoom)).catch(error => console.error('room message', error)); }
     catch (error) { console.error('room message', error); }
@@ -461,6 +502,7 @@ export function createRoomHost(code, deliverLocal) {
     dataConnection.on('data', data => receive(conn, data));
     const gone = () => {
       if (closed) return; closed = true;
+      revokeOwnerGrants(conn);
       try { room.onClose(conn, realtimeRoom); } catch (error) { console.error('room close', error); }
       connections.delete(conn.id);
     };

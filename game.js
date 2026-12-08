@@ -3834,6 +3834,34 @@ function setSize(s) {   // the rig scaled (what you see), the collider and the r
   SIZE = s; rig.scale.setScalar(s); for (const k of Object.keys(SIZE_BASE)) CFG[k] = SIZE_BASE[k] * s;
   try { gorilla.init(); } catch { }
 }
+// ---- the owner's PLAYERS page: a button per player, and a page of toggles for that player.
+// The toggles go away when you leave the room (playersLeft) and the host undoes them when you disconnect.
+const PLAYERS = { view: null, on: new Map() };
+const GIVE_OPTIONS = [['Ban', 'ban'], ['Kick', 'kick'], ['Give Kick Hammer', 'kickHammer'], ['Give Ban Hammer', 'banHammer'], ['Give Death Hammer', 'deathHammer'], ['Give Knife', 'knife'], ['Give Gun', 'pistol'], ['Give Shotgun', 'shotgun'], ['Give Owner menu', 'owner']];
+function playersPage() {
+  if (PLAYERS.view === null) {
+    const list = [...remotes.values()].sort((a, b) => String(a.name).localeCompare(String(b.name)));
+    if (!list.length) return { title: 'PLAYERS', items: [['NO OTHER PLAYERS', 'pl', { back: true }]] };
+    return { title: 'PLAYERS', items: list.map(r => [String(r.name || 'PLAYER').slice(0, 14), 'pl', { id: r.id, open: true }]) };
+  }
+  const r = remotes.get(PLAYERS.view);
+  if (!r) { PLAYERS.view = null; return playersPage(); }
+  const items = GIVE_OPTIONS.map(([label, what]) => {
+    if (what === 'kick') return [label, 'pl', { id: r.id, what }];
+    return [label + (PLAYERS.on.get(r.id + ':' + what) ? ' ON' : ' OFF'), 'pl', { id: r.id, what }];
+  });
+  items.push(['< BACK', 'pl', { back: true }]);
+  return { title: String(r.name || 'PLAYER').slice(0, 14), items };
+}
+function playersPress(v) {
+  if (v.back) { PLAYERS.view = null; return; }
+  if (v.open) { PLAYERS.view = v.id; return; }
+  if (v.what === 'kick') { net.send({ t: 'ownerGrant', id: v.id, what: 'kick', on: true }); return; }
+  const k = v.id + ':' + v.what, on = !PLAYERS.on.get(k);
+  if (on) PLAYERS.on.set(k, true); else PLAYERS.on.delete(k);
+  net.send({ t: 'ownerGrant', id: v.id, what: v.what, on });
+}
+function playersLeft() { PLAYERS.view = null; PLAYERS.on.clear(); }
 const ModMenu = {
   pix: null, mesh: null, open: false, page: 0, pressedAt: 0, yWas: false, dashAt: -10, dashWas: false, platformWas: false,
   pages() {
@@ -3841,6 +3869,7 @@ const ModMenu = {
     if (OWNER.on) out.push({ title: ({ mod: 'MOD', modeler: 'MODELER' })[OWNER.role] || 'OWNER', items: [...roleItems(), ['RGB', 'rgb']] });
     if (OWNER.on && OWNER.role === 'owner') out.push({ title: 'EVENTS', items: EVENT_ITEMS }, { title: 'MORPH', items: MORPH_ITEMS }, { title: 'POWERS', items: POWER_ITEMS });
     else if (NOMODS.on) return out;   // (your mod menu was taken away)
+    if (OWNER.on && OWNER.role === 'owner') out.push(playersPage());
     const worn = n => MenuAccess.owned.has(n) && MenuAccess.worn.has(n);
     if (worn('OpMenu') || worn('OPMenu')) out.push({ title: 'OP MODS', items: [['Fly', 'fly'], ['Fast Fly', 'fastFly'], ...((monsterSpaceActive() || modes.monster.phase === 1) ? [] : [['Noclip', 'noclip']]), ['ESP', 'esp'], ['Speed Boost', 'speed'], ['Super Jump', 'superJump'], ['Platforms (P)', 'platforms'], ['Long Arms', 'longArms'], ['Low Gravity', 'lowGrav'], ['No Gravity', 'noGrav'], ['Hover', 'hover'], ['Upside Down Gravity', 'upside'], ['Air Dash (F)', 'airDash'], ['RGB', 'rgb']] });
     try { if (TROLL.on && worn('TrollMenu')) out.push({ title: 'ULTIMATE TROLL', items: TROLL_ITEMS }); } catch { }   // (paid: the server says who has it)
@@ -3885,6 +3914,7 @@ const ModMenu = {
     if (py < 32) { this.page = (this.page + 1) % pages.length; this.draw(); sfx('audio/Shop_Click.ogg', this.mesh.position, 0.6); return; }
     const i = Math.floor((py - 38) / 26), it = p.items[i]; if (!it) return;
     const [, key, val] = it;
+    if (key === 'pl') { this.page = 0; playersPress(val); this.apply(); this.draw(); sfx('audio/Shop_Click.ogg', this.mesh.position, 0.6); return; }
     if (key === 'ghostTint') { GHOST_TROLL.tint = !GHOST_TROLL.tint; applyGhostTint(); }
     else if (key === 'ghostWisps') setGhostWisps(!GHOST_TROLL.wisps);
     else if (val !== undefined) MOD[key] = val; else MOD[key] = !MOD[key];
@@ -8366,6 +8396,12 @@ function morphMenu() {   // the MORPH page: one at a time (a new one switches th
   const tag = net.open && myId ? myRoom + ':' + myId + ':' + MORPH.mine : '';
   if (tag && tag !== MORPH.sent && (MORPH.mine || MORPH.sent)) { MORPH.sent = tag; net.send({ t: 'morph', k: MORPH.mine }); }   // (and again in a new room, or after a reconnect)
 }
+function onGrant(m) {   // the owner gave you a tool, or took it back
+  const k = m.kind;
+  if (m.on) { CARRY.kind = k; MOD[k] = true; Toast.show(1, 'THE OWNER GAVE YOU', String(k).toUpperCase(), false); }
+  else { if (CARRY.kind === k) CARRY.kind = null; MOD[k] = false; Toast.show(1, 'TAKEN BACK', String(k).toUpperCase(), false); }
+  if (ModMenu.open) ModMenu.draw();
+}
 function onMorphNet(m) { const r = remotes.get(m.id); if (r) r.morph = MORPH_LIST.includes(m.k) ? m.k : ''; }
 function updateMorphs(dt) {   // (after everything else that shows or hides the apes: a morphed one's ape is hidden, its monster shown)
   morphMenu();
@@ -11662,6 +11698,7 @@ const net = {
     setTimeout(() => { if (gen === PEER_ROOM.gen && !this.manualOff) this.attach(code, gen); }, 3000);
   },
   leave() {   // drop the room (or hosting it) and forget any attempt still in flight
+    playersLeft();
     PEER_ROOM.gen++;
     if (PEER_ROOM.host) { try { PEER_ROOM.host.close(); } catch { } PEER_ROOM.host = null; }
     const dropped = PEER_ROOM.peer; PEER_ROOM.peer = null;   // clear first: destroy() reports 'disconnected' and we must not reconnect
@@ -11685,7 +11722,11 @@ function addPeer(info) {
   if (info.s) r.setState(info.s);
   if (info.lastDeath && r.have) onPlayNet({ t: 'gore', id: info.id, ...info.lastDeath });
 }
-function removePeer(id) { const r = remotes.get(id); if (r) r.dispose(); remotes.delete(id); closePeer(id); }
+function removePeer(id) {
+  const r = remotes.get(id); if (r) r.dispose(); remotes.delete(id); closePeer(id);
+  if (PLAYERS.view === id) PLAYERS.view = null;
+  for (const k of [...PLAYERS.on.keys()]) if (k.startsWith(id + ':')) PLAYERS.on.delete(k);
+}
 function onNet(m) {
   if (friendsNet(m)) return;
   if (m.t === 'stain') { onStainNet(m); return; }
@@ -11721,6 +11762,7 @@ function onNet(m) {
     case 'owner': case 'ownerTool': case 'smite': case 'freeze': case 'tk': case 'tkPos': case 'cutYou': case 'knife': case 'knives': case 'stabbed': case 'monsterDown': case 'traitor': case 'tDead': case 'kblood': case 'noMods': case 'zapped': case 'ownerDevice': case 'badge': case 'event': case 'shotYou': case 'gunFire': case 'drops': case 'carry': onV46Net(m); break;
     case 'morph': onMorphNet(m); break;
     case 'kicked': onKicked(m); break;
+    case 'grant': onGrant(m); break;
     case 'smitten': onSmitten(m); break;
     case 'powers': onPowers(m); break;
     case 'troll': onTroll(m); break;
