@@ -190,6 +190,15 @@ function joinPlayer(conn, input, room) {
   p.room = code;
   p.topic = topic;
   p.name = playerName(conn, input.name || conn.username || 'Gilla', room);
+  // Notify the private Vercel API only for a genuinely new connection.
+  // The Discord webhook URL stays server-side in Vercel environment variables.
+  if (isNew) {
+    fetch('/api/discord-join', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: p.name, code })
+    }).catch(err => console.warn('Discord join notification failed:', err));
+  }
   p.color = colorValue(input.color);
   p.lv = Math.max(1, Math.min(9999, Math.floor(Number(input.lv) || 1)));
   p.cos = Array.isArray(input.cos) ? input.cos.slice(0, 9).map(n => Number.isFinite(Number(n)) ? Math.max(0, Math.min(999999, Math.floor(Number(n)))) : 0) : [];

@@ -33,3 +33,15 @@ OWNER
 - Rooms are run in a player's browser, so whoever hosts a room decides who is owner there. Anyone can
   send any id when they join, so if the owner isn't in a room first, another player could claim the id.
   Stopping that needs a server the owner controls.
+
+
+DISCORD JOIN NOTIFICATIONS (Vercel deployment)
+- This project now sends a Discord message when a new player connects to a room.
+- The notification runs through /api/discord-join so the webhook URL is NOT exposed
+  in browser JavaScript.
+- Deploy this folder to Vercel, then open Project Settings > Environment Variables.
+- Add an environment variable named DISCORD_WEBHOOK_URL and set its value to your
+  Discord webhook URL. Save it, then redeploy the project.
+- The message includes the player's displayed name and their room code.
+- This API route does not run with the included simple Python local server. It works
+  when deployed to Vercel with the environment variable configured.
