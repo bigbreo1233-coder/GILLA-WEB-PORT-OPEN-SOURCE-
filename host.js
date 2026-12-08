@@ -28,7 +28,7 @@ function roomCode(value) {
 const topicFor = code => 'gilla:' + code.toLowerCase();
 function playerTitle(conn) {
   if (String(conn?.username || '').toLowerCase() === 'sasukevr') return 'ADMIN';
-  if (conn?.isOwner) return 'OWNER';
+  if (conn?.isOwner && conn.showTitle) return 'OWNER';   // the owner's title only shows when they turn it on (Owner Title)
   return String(conn?.username || '').toLowerCase() === 'dankyyt' ? 'OWNERS FRIEND' : '';
 }
 const PID = /^[0-9a-f]{32}$/;
@@ -540,6 +540,11 @@ function ownerAction(conn, input) {
     case 'ownerTkPos': all({ t: 'tkPos', id: target && target.id, p: input.p }); break;
     case 'ownerHit': all({ t: 'hit', id: target && target.id, v: input.v, at: input.at, from: me.id }); break;
     case 'ownerDeath': all({ t: 'smite', id: target && target.id }); break;
+    case 'ownerTitle': {   // the owner's own title: off until they turn it on
+      me.conn.showTitle = !!input.on;
+      realtimeRoom.publish(me.topic, { t: 'profile', id: me.id, name: me.name, color: me.color, lv: me.lv, cos: me.cos, mon: me.mon, title: playerTitle(me.conn) }, { except: [conn.id] });
+      break;
+    }
     case 'ownerFreezeHammer':   // a hit freezes them; the next hit lets them go
       if (!target) break;
       if (conn.frozen.has(target)) { conn.frozen.delete(target); all({ t: 'freeze', id: target.id, off: true }); }

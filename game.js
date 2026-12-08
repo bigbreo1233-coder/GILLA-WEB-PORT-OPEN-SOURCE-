@@ -3982,6 +3982,7 @@ const ModMenu = {
     if (key === 'upside' && MOD.upside) MOD.noGrav = MOD.lowGrav = false;
     if (key === 'lowGrav' && MOD.lowGrav) MOD.noGrav = MOD.upside = false;
     os.punching = MOD.punching || os.punching;
+    if (key === 'ownerTitle') net.send({ t: 'ownerTitle', on: !!MOD.ownerTitle });   // the room shows (or hides) your OWNER title
     sfx('audio/Shop_Toggle.ogg', this.mesh.position, 0.6); haptic(1, 0.3, 30);
     this.apply(); this.draw();
   },
@@ -7453,7 +7454,7 @@ function monkeyCarry(xr) {   // on a PC or a phone your hand would drag it along
 //       else goes through the server, which checks it's really the owner (or a knife's holder) first.
 const KNIFE = { inHand: -1, owner: false, traitor: false, map: [], myObj: null, seed: 0, round: -1, map_: -1, cutAt: new Map(), hitAt: new Map() };
 const OWNER = { on: false, tool: null, prev: {}, beam: null, tk: null, tkSent: 0, freezeT: 0, swingAt: 0, objs: {} };
-const OWNER_ITEMS = [['Ban Hammer', 'banHammer'], ['Kick Hammer', 'kickHammer'], ['Death Hammer', 'deathHammer'], ['Freeze Hammer', 'freezeHammer'], ['Owner Hammer', 'ownerHammer'], ['Punch Players', 'opPunch'], ['Knife', 'knife'], ['Pistol', 'pistol'], ['Shotgun', 'shotgun'], ['Freeze Ray', 'freezeRay'], ['Telekinesis', 'telekinesis'], ['Disable Mod Menu', 'noModsGun']];
+const OWNER_ITEMS = [['Ban Hammer', 'banHammer'], ['Kick Hammer', 'kickHammer'], ['Death Hammer', 'deathHammer'], ['Freeze Hammer', 'freezeHammer'], ['Owner Hammer', 'ownerHammer'], ['Punch Players', 'opPunch'], ['Owner Title', 'ownerTitle'], ['Knife', 'knife'], ['Pistol', 'pistol'], ['Shotgun', 'shotgun'], ['Freeze Ray', 'freezeRay'], ['Telekinesis', 'telekinesis'], ['Disable Mod Menu', 'noModsGun']];
 const MOD_ITEMS = [['Ban Hammer (1 Day)', 'banHammer'], ['Kick Hammer', 'kickHammer'], ['Knife', 'knife'], ['Freeze Ray', 'freezeRay'], ['Disable Mod Menu', 'noModsGun']];   // a moderator's page
 const MODELER_ITEMS = [['Kick Hammer', 'kickHammer'], ['Knife', 'knife'], ['Freeze Ray', 'freezeRay']];   // a modeler's page
 function roleItems() { return OWNER.role === 'mod' ? MOD_ITEMS : OWNER.role === 'modeler' ? MODELER_ITEMS : OWNER_ITEMS; }
@@ -8118,7 +8119,7 @@ function smite(r) {   // the owner's hammer came down: a flash, a bolt from abov
 }
 function onOwnerNet(m) {
   switch (m.t) {
-    case 'owner': OWNER.on = !!m.on; OWNER.role = m.on ? (m.role || 'owner') : ''; OWNER.tell = OWNER.on; ModMenu.refresh?.();
+    case 'owner': OWNER.on = !!m.on; OWNER.role = m.on ? (m.role || 'owner') : ''; OWNER.tell = OWNER.on; ModMenu.refresh?.(); if (OWNER.on && net.open) net.send({ t: 'ownerTitle', on: !!MOD.ownerTitle });   // the room's copy of your title matches the toggle
       OWNER.gaveAll = false;   // (the owner's every-cosmetic, once the game's loaded)
       Wear.changed(); break;   // (told once the screens can show it)
     case 'badge': if (BADGE.role !== (m.role || '')) { BADGE.role = m.role || ''; Wear.changed(); } break;
