@@ -7598,7 +7598,19 @@ function placeLeftTool(o, pos, quat) { o.position.copy(pos); o.quaternion.copy(q
 const HAMMER_TEX = {};   // kind -> its material (the user's hammer: one model, BAN in red or KICK in blue on it)
 function hammerMaterial(kind) {
   const file = kind === 'kickHammer' ? 'hammer46_kick.jpg' : kind === 'deathHammer' ? 'hammer46_death.jpg' : kind === 'freezeHammer' ? 'hammer46_freeze.jpg' : 'hammer46_ban.jpg';
-  if (!HAMMER_TEX[file]) { const map = texLoader.load(ASSET_BASE + 'tex/' + file); map.colorSpace = THREE.SRGBColorSpace; map.anisotropy = 4; HAMMER_TEX[file] = new THREE.MeshMatcapMaterial({ matcap, map }); }
+  if (!HAMMER_TEX[file]) {
+    const mat = new THREE.MeshMatcapMaterial({ matcap });
+    const label = HAMMER_WHY[kind] ? HAMMER_WHY[kind].replace(' HAMMER', '') : 'BAN';
+    // no image (or it failed to load): draw the label ourselves rather than leave the head black
+    const drawn = () => {
+      const c = document.createElement('canvas'); c.width = c.height = 512;
+      const g = c.getContext('2d'); g.fillStyle = kind === 'freezeHammer' ? '#4aa8ff' : kind === 'kickHammer' ? '#2a6ad8' : kind === 'deathHammer' ? '#2a2a2a' : '#c81e1e';
+      g.fillRect(0, 0, 512, 512); g.fillStyle = '#ffffff'; g.font = 'bold 150px Arial, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(label, 256, 256);
+      const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; mat.map = t; mat.needsUpdate = true;
+    };
+    mat.map = texLoader.load(ASSET_BASE + 'tex/' + file, t => { t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; }, undefined, drawn);
+    HAMMER_TEX[file] = mat;
+  }
   return HAMMER_TEX[file];
 }
 function hammerModel(kind) {   // held at its black grip, the head out of the thumb side of the fist, the flat face forward
