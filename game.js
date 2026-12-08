@@ -3861,7 +3861,44 @@ function playersPress(v) {
   if (on) PLAYERS.on.set(k, true); else PLAYERS.on.delete(k);
   net.send({ t: 'ownerGrant', id: v.id, what: v.what, on });
 }
-function playersLeft() { PLAYERS.view = null; PLAYERS.on.clear(); }
+function playersLeft() { PLAYERS.view = null; PLAYERS.on.clear(); ftReset(); }
+
+// ---- FREEZE TAG (the pod's button): two teams, a freeze hammer for everyone who's in, and the host runs the round
+const FTC = { joined: false, phase: 'wait', endsAt: 0, team: '' };
+function ftBase() { return profile.room.endsWith('-FREEZE') ? profile.room.slice(0, -7) : profile.room; }   // the room you were in before
+function ftFreezeRoom() { return roomCodeOf(ftBase()).slice(0, 21) + '-FREEZE'; }   // e.g. PUBLIC -> PUBLIC-FREEZE
+function ftPress() {   // the pod: go to the FREEZE room of the room you're in, or back out of it
+  if (!net.open) { Toast.show(1, 'FREEZE TAG', 'NOT CONNECTED', true); return; }
+  const inFreeze = roomCodeOf(profile.room).endsWith('-FREEZE');
+  profile.room = inFreeze ? ftBase() : ftFreezeRoom();
+  net.send({ t: 'room', room: profile.room });
+}
+function ftReset() {
+  FTC.joined = false; FTC.team = '';
+  if (CARRY.kind === 'freezeHammer') CARRY.kind = null;
+  MOD.freezeHammer = false;
+}
+function setRemoteTag(r, tag) {   // the team over a player's head (their staff title stays if they have none)
+  r.ftTag = tag;
+  const want = r.ftTag || r.title || '';
+  if (r.shownTitle === want) return;
+  r.shownTitle = want;
+  const v = r.label.visible; scene.remove(r.label); r.label.material.map.dispose(); r.label = nameSprite(r.name, want); r.label.visible = v; scene.add(r.label);
+}
+function onFtState(m) {
+  const mine = m.teams.find(t => t.id === myId), wasJoined = FTC.joined;
+  FTC.joined = !!mine; FTC.team = mine ? mine.team : ''; FTC.phase = m.phase; FTC.endsAt = m.endsAt;
+  for (const [id, r] of remotes) { const t = m.teams.find(x => x.id === id); setRemoteTag(r, t ? 'TEAM ' + t.team : ''); }
+  if (FTC.joined && !wasJoined) { CARRY.kind = 'freezeHammer'; MOD.freezeHammer = true; Toast.show(1, 'FREEZE TAG', 'YOU ARE TEAM ' + FTC.team, false); }
+  if (!FTC.joined && wasJoined) { ftReset(); Toast.show(1, 'FREEZE TAG', 'YOU LEFT', false); }
+  if (ModMenu.open) ModMenu.draw();
+}
+function onFtRound() { Toast.show(1, 'FREEZE TAG', 'ROUND ON: FREEZE THE OTHER TEAM', false); }
+function onFtEnd(m) { Toast.show(1, 'FREEZE TAG', m.winner ? 'TEAM ' + m.winner + ' WINS' : 'TIME UP: NO WINNER', false); }
+function ftSwing(r) {   // a hit with the freeze hammer, in Freeze Tag
+  if (clock.t - OWNER.swingAt < 0.6) return; OWNER.swingAt = clock.t;
+  net.send({ t: 'ftHit', id: r.id }); sfxAt(pickOne(goreSounds('punch')), r.h.p, 1, 0.6, 0.7, 4, 40);
+}
 const ModMenu = {
   pix: null, mesh: null, open: false, page: 0, pressedAt: 0, yWas: false, dashAt: -10, dashWas: false, platformWas: false,
   pages() {
@@ -7914,7 +7951,7 @@ function ownerKick(r) {   // the KICK HAMMER: out of the game (they can come bac
   net.send({ t: 'ownerKick', id: r.id });
   sfxAt(pickOne(goreSounds('punch')), r.h.p, 1, 0.75, 0.85, 4, 40);
 }
-function hammerDown(r, kind) { if (kind === 'kickHammer' || kind === 'ownerHammer') ownerKick(r); else if (kind === 'deathHammer') ownerDeath(r); else if (kind === 'freezeHammer') ownerFreezeHammer(r); else ownerBan(r, HAMMER_WHY[kind]); }
+function hammerDown(r, kind) { if (kind === 'kickHammer' || kind === 'ownerHammer') ownerKick(r); else if (kind === 'deathHammer') ownerDeath(r); else if (kind === 'freezeHammer') { if (FTC.joined) ftSwing(r); else ownerFreezeHammer(r); } else ownerBan(r, HAMMER_WHY[kind]); }
 function ownerFreezeHammer(r) {   // the FREEZE HAMMER: freezes them, and the next hit lets them go
   if (clock.t - OWNER.swingAt < 0.6) return; OWNER.swingAt = clock.t;
   net.send({ t: 'ownerFreezeHammer', id: r.id }); sfxAt(pickOne(goreSounds('punch')), r.h.p, 1, 0.6, 0.7, 4, 40);
@@ -8363,7 +8400,7 @@ const TR = { phase: 0, players: {}, you: '', queue: [], inGame: false, stand: nu
 function toolsOn() { return OWNER.on || !!CARRY.kind || trollActive(); }   // the owner's tools, MOD MENU WARS' share of them, or one picked up
 function rightKinds() { if (OWNER.on) return RIGHT_TOOLS; const out = []; if (CARRY.kind && !isLeftKind(CARRY.kind)) out.push(CARRY.kind); if (trollActive()) out.push('pistol', 'shotgun'); return out; }
 function leftKinds() { if (OWNER.on) return LEFT_TOOLS; const out = []; if (CARRY.kind && isLeftKind(CARRY.kind)) out.push(CARRY.kind); if (trollActive()) out.push('telekinesis', 'freezeRay'); return out; }
-function traitorPress() { }   // (the pod's button: nothing now)
+function traitorPress() { ftPress(); }   // the pod's button is FREEZE TAG: join, or leave
 function onTraitor() { }
 function onTraitorDead() { }
 function traitorClick() { return false; }
@@ -11947,6 +11984,9 @@ function onNet(m) {
     case 'grant': onGrant(m); break;
     case 'ownerHammerSummon': onOwnerHammerSummon(m); break;
     case 'ownerHammerThrow': onOwnerHammerThrow(m); break;
+    case 'ftState': onFtState(m); break;
+    case 'ftRound': onFtRound(); break;
+    case 'ftEnd': onFtEnd(m); break;
     case 'kickSfx': playTaco(); break;
     case 'smitten': onSmitten(m); break;
     case 'powers': onPowers(m); break;

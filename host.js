@@ -447,6 +447,73 @@ function revokeOwnerGrants(conn) {
   conn.givenTo = []; conn.bannedByMe.clear(); conn.givenOwner.clear(); conn.cheesed.clear();
 }
 
+// ---- Freeze Tag: two teams. A freeze hit freezes someone on the other team; a teammate hits them again to unfreeze.
+// When everyone on one team is frozen at the same time, that team loses: the round ends and everyone unfreezes.
+// The round also ends when the time runs out (the team with more people free wins).
+const FT_ROUND_MS = 180000, FT_BREAK_MS = 6000;
+const FT = { players: new Map(), phase: 'wait', endsAt: 0, nextAt: 0 };   // players: player id -> { team, frozen }
+const ftTopic = () => topicFor(HOST_ROOM);
+function ftPublish() {
+  realtimeRoom.publish(ftTopic(), { t: 'ftState', phase: FT.phase, endsAt: FT.endsAt, teams: [...FT.players].map(([id, e]) => ({ id, team: e.team, frozen: e.frozen })) });
+}
+function ftFreeze(target, on) {
+  const e = FT.players.get(target.id); if (!e) return;
+  e.frozen = on;
+  realtimeRoom.publish(ftTopic(), on ? { t: 'freeze', id: target.id, hold: true, off: false } : { t: 'freeze', id: target.id, off: true });
+}
+function ftJoin(p) {
+  if (FT.players.has(p.id)) return;
+  const count = team => [...FT.players.values()].filter(e => e.team === team).length;
+  FT.players.set(p.id, { team: count('A') <= count('B') ? 'A' : 'B', frozen: false });
+  ftPublish();
+}
+function ftLeave(p) {
+  if (!p || !FT.players.has(p.id)) return;
+  FT.players.delete(p.id);
+  ftPublish();
+  if (FT.phase === 'play') ftCheckEnd();
+}
+function ftStart(now) {
+  FT.phase = 'play'; FT.endsAt = now + FT_ROUND_MS;
+  for (const [id, e] of FT.players) if (e.frozen) ftFreeze({ id }, false);
+  for (const e of FT.players.values()) e.frozen = false;
+  realtimeRoom.publish(ftTopic(), { t: 'ftRound', start: true });
+  ftPublish();
+}
+function ftEnd(winner) {
+  FT.phase = 'wait'; FT.nextAt = Date.now() + FT_BREAK_MS;
+  for (const [id, e] of FT.players) if (e.frozen) ftFreeze({ id }, false);
+  realtimeRoom.publish(ftTopic(), { t: 'ftEnd', winner });
+  ftPublish();
+}
+function ftCheckEnd() {   // a whole team frozen at once, or one team has nobody left
+  const teams = { A: [], B: [] };
+  for (const e of FT.players.values()) teams[e.team].push(e);
+  for (const team of ['A', 'B']) {
+    if (teams[team].length && teams[team].every(e => e.frozen)) return ftEnd(team === 'A' ? 'B' : 'A');
+  }
+  if (!teams.A.length || !teams.B.length) ftEnd(teams.A.length ? 'A' : teams.B.length ? 'B' : null);
+}
+function ftHit(attacker, target) {   // from a freeze hammer
+  if (FT.phase !== 'play' || !attacker || !target || attacker === target) return;
+  const a = FT.players.get(attacker.id), t = FT.players.get(target.id);
+  if (!a || !t || a.frozen) return;
+  if (a.team === t.team) { if (t.frozen) ftFreeze(target, false); }   // a teammate unfreezes
+  else if (!t.frozen) ftFreeze(target, true);
+  ftCheckEnd();
+}
+function ftTick(now) {   // the round's clock, and the start of the next round
+  if (FT.phase === 'play' && now >= FT.endsAt) {
+    const free = { A: 0, B: 0 };
+    for (const e of FT.players.values()) if (!e.frozen) free[e.team]++;
+    return ftEnd(free.A > free.B ? 'A' : free.B > free.A ? 'B' : null);
+  }
+  if (FT.phase === 'wait' && now >= FT.nextAt) {
+    const teams = new Set([...FT.players.values()].map(e => e.team));
+    if (teams.size === 2) ftStart(now);
+  }
+}
+
 // What an owner action does. Targets are found by their room id (input.id); the message goes to everyone unless it is for the target alone.
 function ownerAction(conn, input) {
   const me = players.get(conn.id);
@@ -490,9 +557,10 @@ function ownerAction(conn, input) {
 // Returns { acceptRemote(dataConnection), fromLocal(message), close() }.
 export function createRoomHost(code, deliverLocal) {
   connections.clear(); players.clear(); playersById.clear(); modeRooms.clear(); nextPlayerId = 1;
+  FT.players.clear(); FT.phase = 'wait'; FT.nextAt = Date.now() + FT_BREAK_MS;
   HOST_ROOM = code;
   const ticker = setInterval(() => {
-    try { room.onTick(realtimeRoom); } catch (error) { console.error('room tick', error); }
+    try { room.onTick(realtimeRoom); ftTick(Date.now()); } catch (error) { console.error('room tick', error); }
   }, room.tickMs);
 
   const local = makeConn(0, message => deliverLocal(message), () => { });
@@ -506,6 +574,13 @@ export function createRoomHost(code, deliverLocal) {
     }
     if (!input || typeof input !== 'object' || typeof input.t !== 'string') return;
     if (input.t === 'room') return;                       // room switches are handled by the guest by reconnecting
+    if (input.t === 'ftJoin' || input.t === 'ftLeave' || input.t === 'ftHit') {
+      const me = players.get(conn.id);
+      if (input.t === 'ftJoin' && me) ftJoin(me);
+      else if (input.t === 'ftLeave' && me) ftLeave(me);
+      else if (input.t === 'ftHit' && me) ftHit(me, playersById.get(Number(input.id)));
+      return;
+    }
     if (input.t === 'hello' && BANNED.has(String(input.pid || ''))) { conn.send({ t: 'banned', why: 'BANNED BY THE OWNER' }); conn.close(4003, 'banned'); return; }
     if (input.t === 'ownerGrant') { if (conn.isOwner) ownerGrantAction(conn, input); return; }
     if (isOwnerType(input.t)) {
@@ -515,6 +590,7 @@ export function createRoomHost(code, deliverLocal) {
       return;
     }
     if (input.t === 'hello') input = { ...input, room: HOST_ROOM };   // this host only serves its own room
+    if (input.t === 'hello' && HOST_ROOM.endsWith('-FREEZE')) Promise.resolve().then(() => { const me = players.get(conn.id); if (me) ftJoin(me); });   // a -FREEZE room is the mode: arriving is joining
     try { Promise.resolve(room.onMessage(conn, input, realtimeRoom)).catch(error => console.error('room message', error)); }
     catch (error) { console.error('room message', error); }
   }
@@ -528,6 +604,7 @@ export function createRoomHost(code, deliverLocal) {
     const gone = () => {
       if (closed) return; closed = true;
       revokeOwnerGrants(conn);
+      ftLeave(players.get(conn.id));
       try { room.onClose(conn, realtimeRoom); } catch (error) { console.error('room close', error); }
       connections.delete(conn.id);
     };
@@ -542,5 +619,5 @@ export function createRoomHost(code, deliverLocal) {
     connections.clear(); players.clear(); playersById.clear(); modeRooms.clear();
   }
 
-  return { acceptRemote, fromLocal: message => receive(local, message), close };
+  return { acceptRemote, fromLocal: message => receive(local, message), close, ftTick };
 }
