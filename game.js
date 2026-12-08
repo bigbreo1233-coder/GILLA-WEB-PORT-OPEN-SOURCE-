@@ -7693,8 +7693,9 @@ function heldTool() {
   return null;
 }
 function showToolModels(dt) {
+  const throwing = !!OWNER.throw;
   const t = heldTool(), want = t === 'knife' ? 'knife' : isGun(t) ? t : t && HAMMER_WHY[t] ? t : null;
-  for (const [k, o] of Object.entries(OWNER.objs)) if (!k.startsWith('L_')) o.visible = k === want && !DEATH.on;
+  for (const [k, o] of Object.entries(OWNER.objs)) if (!k.startsWith('L_')) o.visible = (k === want && !DEATH.on) || (k === 'ownerHammer' && throwing);
   if (want && !OWNER.objs[want]) { OWNER.objs[want] = want === 'knife' ? knifeModel() : isGun(want) ? gunModel(want) : want === 'tk' ? gauntletModel(0xb06cff) : hammerModel(want); scene.add(OWNER.objs[want]); }
   const xrNow = renderer.xr.isPresenting, sk = (clock.t - SLASH.at) / 0.24, slashing = want === 'knife' && !xrNow && !DEATH.on && sk >= 0 && sk <= 1;
   const flying = want === 'ownerHammer' && clock.t - (OWNER.summonAt ?? -9) < OWNER_FLY_SECS;   // the owner hammer flies in from far away into your hand
@@ -7704,7 +7705,7 @@ function showToolModels(dt) {
     const spin = new Q().setFromAxisAngle(new V3(0, 1, 0), (1 - e) * Math.PI * 8);   // it spins as it comes, and settles into your hand
     o.quaternion.copy(P.q).multiply(spin);
   }
-  if (want && !DEATH.on && !flying) { const o = OWNER.objs[want]; if (slashing) slashPose(o); else if (!(xrNow && localApe && (isGun(want) ? toolGrip(localApe, 'R', o) : knifeGrip(localApe, 'R', o)))) { const P = toolPose(1); if (HAMMER_WHY[want]) hammerPC(o, P); else { o.position.copy(P.p); o.quaternion.copy(P.q); o.scale.setScalar(1); o.updateMatrixWorld(true); } } }
+  if (want && !DEATH.on && !flying && !throwing) { const o = OWNER.objs[want]; if (slashing) slashPose(o); else if (!(xrNow && localApe && (isGun(want) ? toolGrip(localApe, 'R', o) : knifeGrip(localApe, 'R', o)))) { const P = toolPose(1); if (HAMMER_WHY[want]) hammerPC(o, P); else { o.position.copy(P.p); o.quaternion.copy(P.q); o.scale.setScalar(1); o.updateMatrixWorld(true); } } }
   if (!xrNow) updateTrail(slashing ? OWNER.objs.knife : null, slashing && sk < 0.6);
   const lt = leftTool();
   for (const k of LEFT_TOOLS) { const ob = OWNER.objs['L_' + k]; if (ob) ob.visible = k === lt && !DEATH.on; }
@@ -7734,7 +7735,13 @@ function tipOf(obj) { obj.updateMatrixWorld(true); return obj.localToWorld((obj.
 // ---- using them in VR: swings and aims
 function updateToolsVR(dt) {
   const t = heldTool(), v = handVelOf(1), speed = v.length();
-  const obj = t === 'knife' ? OWNER.objs.knife : t && HAMMER_WHY[t] ? OWNER.objs[t] : null;
+  const trigNow = xrTrigger[1] > 0.6;
+  if (trigNow && !OWNER.trigWas && t === 'ownerHammer') {   // the pointer ray, the same one the VR pointer uses
+    const pr = THREE.MathUtils.degToRad(APE.json.fit.handPitch);
+    startThrow(handWorld(1), new V3(0, -Math.sin(pr), -Math.cos(pr)).applyQuaternion(handWorldQ(1)).normalize());
+  }
+  OWNER.trigWas = trigNow;
+  const obj = t === 'knife' ? OWNER.objs.knife : t && HAMMER_WHY[t] && !OWNER.throw ? OWNER.objs[t] : null;
   updateTrail(t === 'knife' ? obj : null, t === 'knife' && speed > 1.4);
   if (obj && obj.visible) {
     const tip = tipOf(obj), blade = tip.clone().sub(obj.position).normalize();
@@ -7779,7 +7786,69 @@ function ownerBan(r, why) {
 const LIGHTNING = [];
 const OWNER_FLY_SECS = 0.55;
 const REMOTE_FLIGHTS = [];   // the owner hammers flying in on other players' screens
+// ---- the owner hammer thrown: it flies at whoever you pointed at, kicks them, then comes back to your hand
+const REMOTE_THROWS = [];
+const THROW_SPEED = 22;
+// moves a thrown hammer one step; returns false once it's back in the hand. handPos() gives the hand it returns to.
+function advanceHammer(T, dt, handPos) {
+  if (T.phase === 'out') {
+    const tgt = T.aim ? T.aim() : null;
+    if (T.aim && !tgt) T.phase = 'back';   // who it was after is gone: home
+    else {
+      const goal = tgt || T.pos.clone().addScaledVector(T.dir, 5);
+      const to = goal.clone().sub(T.pos), d = to.length();
+      if (tgt && d < 1.2) { T.phase = 'back'; if (T.onArrive) T.onArrive(); }
+      else {
+        T.travelled += THROW_SPEED * dt;
+        if (!tgt && T.travelled > 25) T.phase = 'back';
+        else if (d > 0) T.pos.addScaledVector(to.normalize(), Math.min(THROW_SPEED * dt, d));
+      }
+    }
+  }
+  if (T.phase === 'back') {
+    const to = handPos().sub(T.pos), d = to.length();
+    if (d < 0.5) return false;
+    T.pos.addScaledVector(to.normalize(), Math.min(THROW_SPEED * 1.4 * dt, d));
+  }
+  T.spin += dt * 14;
+  return true;
+}
+function startThrow(origin, dir) {   // the trigger: throw it at whoever's on the ray
+  if (OWNER.throw || !OWNER.objs.ownerHammer) return;
+  const hit = nearestOnRay(origin, dir, 60, 0.6);
+  const start = OWNER.objs.ownerHammer.position.clone();
+  OWNER.throw = {
+    pos: start, dir: dir.clone().normalize(), travelled: 0, phase: 'out', lastT: clock.t, spin: 0,
+    aim: hit ? () => (remotes.has(hit.r.id) ? remotes.get(hit.r.id).h.p.clone() : null) : null,
+    onArrive: () => { if (hit) ownerKick(hit.r); },
+  };
+  if (net.open) net.send({ t: 'ownerHammerThrow', tgt: hit ? hit.r.id : 0, at: arr3(start), dir: arr3(dir) });
+}
+function onOwnerHammerThrow(m) {   // another player threw theirs: it flies from them to whoever they aimed at
+  const owner = remotes.get(m.from); if (!owner || !owner.h) return;
+  const tgt = m.tgt;
+  const aim = !tgt ? null : tgt === myId ? () => headWorld().clone() : () => (remotes.has(tgt) ? remotes.get(tgt).h.p.clone() : null);
+  const o = hammerModel('ownerHammer'); scene.add(o);
+  const T = { pos: new V3(...m.at), dir: new V3(...m.dir).normalize(), travelled: 0, phase: 'out', lastT: clock.t, spin: 0, aim };
+  REMOTE_THROWS.push({ owner, T, o });
+}
+function stepThrows() {
+  if (OWNER.throw) {
+    const T = OWNER.throw, dt = Math.min(0.1, clock.t - T.lastT); T.lastT = clock.t;
+    const alive = advanceHammer(T, dt, () => toolPose(1).p.clone());
+    const o = OWNER.objs.ownerHammer; if (o) { o.position.copy(T.pos); o.quaternion.setFromAxisAngle(new V3(0, 1, 0), T.spin); }
+    if (!alive) OWNER.throw = null;   // back in your hand
+  }
+  for (const x of REMOTE_THROWS.slice()) {
+    const dt = Math.min(0.1, clock.t - x.T.lastT); x.T.lastT = clock.t;
+    const owner = remotes.get(x.owner.id);
+    const alive = !!owner && advanceHammer(x.T, dt, () => owner.h.p.clone().addScaledVector(new V3(0, 0, -1).applyQuaternion(owner.h.q), 0.4).add(new V3(0, -0.2, 0)));
+    x.o.position.copy(x.T.pos); x.o.quaternion.setFromAxisAngle(new V3(0, 1, 0), x.T.spin);
+    if (!alive) { scene.remove(x.o); REMOTE_THROWS.splice(REMOTE_THROWS.indexOf(x), 1); }
+  }
+}
 function ownerHammerStep() {
+  stepThrows();
   const armed = !!MOD.ownerHammer && toolsOn() && !DEATH.on;
   const gripping = xrGrip[0] > 0.6 || xrGrip[1] > 0.6 || keys.has('KeyE');
   if (!armed || !gripping) { OWNER.hammerOut = false; }
@@ -7892,6 +7961,7 @@ function ownerClick(origin, dir) {
     if (!toolGo('telekinesis')) return true; OWNER.tk = { id: hit.r.id, dist: Math.max(1.5, hit.t), pc: true }; net.send({ t: 'ownerTk', id: hit.r.id, on: 1 }); return true;
   }
   if (!t || t === 'knife' && !MOD.knife) return false;
+  if (t === 'ownerHammer') { startThrow(origin, dir); return true; }
   const range = HAMMER_WHY[t] ? 40 : t === 'opPunch' ? 4 : 2.8;
   const hit = nearestOnRay(origin, dir, range, 0.55); if (!hit) return false;
   if (HAMMER_WHY[t]) { hammerDown(hit.r, t); return true; }
@@ -7928,7 +7998,7 @@ function ownerToolsExclusive() {   // one tool in your right hand at a time: the
   if (!toolsOn()) { for (const [, k] of OWNER_ITEMS) MOD[k] = false; return; }
   { const ok = new Set(OWNER.on ? roleItems().map(i => i[1]) : [...rightKinds(), ...leftKinds()]); if (CARRY.kind) ok.add(CARRY.kind); for (const [, k] of OWNER_ITEMS) if (!ok.has(k)) MOD[k] = false; }   // (only your page's tools: the owner's, a mod's, a modeler's, MOD MENU WARS', or one picked up)
   for (const side of [RIGHT_TOOLS, LEFT_TOOLS]) { const on = side.filter(k => MOD[k]); if (on.length > 1) { const fresh = on.find(k => !OWNER.prev[k]) || on[on.length - 1]; for (const k of on) if (k !== fresh) MOD[k] = false; ModMenu.open && ModMenu.draw(); } }
-  const now = heldTool(), landing = now === 'ownerHammer' && clock.t - (OWNER.summonAt ?? -9) < OWNER_FLY_SECS;   // (others see it once it's in your hand)
+  const now = heldTool(), landing = now === 'ownerHammer' && (!!OWNER.throw || clock.t - (OWNER.summonAt ?? -9) < OWNER_FLY_SECS);   // (others see it once it's in your hand)
   const shown = landing ? null : now === 'knife' && MOD.knife ? 'knife' : isGun(now) ? now : now && HAMMER_WHY[now] ? now : null;
   const shownL = leftTool();
   if ((shown !== OWNER.shown || shownL !== OWNER.shownL) && net.open) { OWNER.shown = shown; OWNER.shownL = shownL; net.send({ t: 'ownerTool', tool: shown, left: shownL }); }
@@ -11854,6 +11924,7 @@ function onNet(m) {
     case 'kicked': onKicked(m); break;
     case 'grant': onGrant(m); break;
     case 'ownerHammerSummon': onOwnerHammerSummon(m); break;
+    case 'ownerHammerThrow': onOwnerHammerThrow(m); break;
     case 'smitten': onSmitten(m); break;
     case 'powers': onPowers(m); break;
     case 'troll': onTroll(m); break;
