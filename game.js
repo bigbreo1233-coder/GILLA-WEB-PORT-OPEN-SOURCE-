@@ -7394,12 +7394,12 @@ function monkeyCarry(xr) {   // on a PC or a phone your hand would drag it along
 //       else goes through the server, which checks it's really the owner (or a knife's holder) first.
 const KNIFE = { inHand: -1, owner: false, traitor: false, map: [], myObj: null, seed: 0, round: -1, map_: -1, cutAt: new Map(), hitAt: new Map() };
 const OWNER = { on: false, tool: null, prev: {}, beam: null, tk: null, tkSent: 0, freezeT: 0, swingAt: 0, objs: {} };
-const OWNER_ITEMS = [['Ban Hammer', 'banHammer'], ['Kick Hammer', 'kickHammer'], ['Death Hammer', 'deathHammer'], ['Freeze Hammer', 'freezeHammer'], ['Punch Players', 'opPunch'], ['Knife', 'knife'], ['Pistol', 'pistol'], ['Shotgun', 'shotgun'], ['Freeze Ray', 'freezeRay'], ['Telekinesis', 'telekinesis'], ['Disable Mod Menu', 'noModsGun']];
+const OWNER_ITEMS = [['Ban Hammer', 'banHammer'], ['Kick Hammer', 'kickHammer'], ['Death Hammer', 'deathHammer'], ['Freeze Hammer', 'freezeHammer'], ['Owner Hammer', 'ownerHammer'], ['Punch Players', 'opPunch'], ['Knife', 'knife'], ['Pistol', 'pistol'], ['Shotgun', 'shotgun'], ['Freeze Ray', 'freezeRay'], ['Telekinesis', 'telekinesis'], ['Disable Mod Menu', 'noModsGun']];
 const MOD_ITEMS = [['Ban Hammer (1 Day)', 'banHammer'], ['Kick Hammer', 'kickHammer'], ['Knife', 'knife'], ['Freeze Ray', 'freezeRay'], ['Disable Mod Menu', 'noModsGun']];   // a moderator's page
 const MODELER_ITEMS = [['Kick Hammer', 'kickHammer'], ['Knife', 'knife'], ['Freeze Ray', 'freezeRay']];   // a modeler's page
 function roleItems() { return OWNER.role === 'mod' ? MOD_ITEMS : OWNER.role === 'modeler' ? MODELER_ITEMS : OWNER_ITEMS; }
-const RIGHT_TOOLS = ['banHammer', 'kickHammer', 'deathHammer', 'freezeHammer', 'opPunch', 'knife', 'pistol', 'shotgun'], LEFT_TOOLS = ['freezeRay', 'telekinesis', 'noModsGun'];
-const HAMMER_WHY = { banHammer: 'BAN HAMMER', kickHammer: 'KICK HAMMER', deathHammer: 'DEATH HAMMER', freezeHammer: 'FREEZE HAMMER' };
+const RIGHT_TOOLS = ['banHammer', 'kickHammer', 'deathHammer', 'freezeHammer', 'ownerHammer', 'opPunch', 'knife', 'pistol', 'shotgun'], LEFT_TOOLS = ['freezeRay', 'telekinesis', 'noModsGun'];
+const HAMMER_WHY = { banHammer: 'BAN HAMMER', kickHammer: 'KICK HAMMER', deathHammer: 'DEATH HAMMER', freezeHammer: 'FREEZE HAMMER', ownerHammer: 'OWNER HAMMER' };
 const LEFT_COLOUR = { freezeRay: 0x8ff0ff, telekinesis: 0x9b3dff, noModsGun: 0xff3b6b };   // the gauntlet and its beam
 const NOMODS = { on: false };   // your mod menu's been taken away (by the owner or a mod)
 const BADGE = { role: '' };   // a modeler's badge (no tools)
@@ -7597,6 +7597,14 @@ function leftToolModel(kind) {   // freezeRay | telekinesis | noModsGun
 function placeLeftTool(o, pos, quat) { o.position.copy(pos); o.quaternion.copy(quat); o.updateMatrixWorld(true); }
 const HAMMER_TEX = {};   // kind -> its material (the user's hammer: one model, BAN in red or KICK in blue on it)
 function hammerMaterial(kind) {
+  if (kind === 'ownerHammer') {   // gold
+    if (!HAMMER_TEX.gold) HAMMER_TEX.gold = new THREE.MeshMatcapMaterial({ matcap, color: 0xffc83a });
+    return HAMMER_TEX.gold;
+  }
+  if (kind === 'freezeHammer') {   // neon cyan: a flat colour that doesn't need a texture file
+    if (!HAMMER_TEX.neonCyan) HAMMER_TEX.neonCyan = new THREE.MeshBasicMaterial({ color: 0x00f0ff, toneMapped: false });
+    return HAMMER_TEX.neonCyan;
+  }
   const file = kind === 'kickHammer' ? 'hammer46_kick.jpg' : kind === 'deathHammer' ? 'hammer46_death.jpg' : kind === 'freezeHammer' ? 'hammer46_freeze.jpg' : 'hammer46_ban.jpg';
   if (!HAMMER_TEX[file]) {
     const mat = new THREE.MeshMatcapMaterial({ matcap });
@@ -7680,7 +7688,7 @@ function myMapKnife() { return KNIFE.map.find(k => k.by === myId) || null; }
 function canStabMonster() { return inHunt && modes.monster.phase === 1 && modes.monster.players[myId] === 1 && !!myMapKnife(); }
 // ---- what's in your hands this frame (and in everyone else's)
 function heldTool() {
-  if (toolsOn()) for (const k of rightKinds()) if (MOD[k]) return k;
+  if (toolsOn()) for (const k of rightKinds()) if (MOD[k] && (k !== 'ownerHammer' || OWNER.hammerOut)) return k;   // the owner hammer is only in your hand while you hold grip
   if (myMapKnife() || (KNIFE.traitor && TR.you === 'traitor' && TR.phase === 1) || EVENT.kind === 'knife') return 'knife';
   return null;
 }
@@ -7689,7 +7697,9 @@ function showToolModels(dt) {
   for (const [k, o] of Object.entries(OWNER.objs)) if (!k.startsWith('L_')) o.visible = k === want && !DEATH.on;
   if (want && !OWNER.objs[want]) { OWNER.objs[want] = want === 'knife' ? knifeModel() : isGun(want) ? gunModel(want) : want === 'tk' ? gauntletModel(0xb06cff) : hammerModel(want); scene.add(OWNER.objs[want]); }
   const xrNow = renderer.xr.isPresenting, sk = (clock.t - SLASH.at) / 0.24, slashing = want === 'knife' && !xrNow && !DEATH.on && sk >= 0 && sk <= 1;
-  if (want && !DEATH.on) { const o = OWNER.objs[want]; if (slashing) slashPose(o); else if (!(xrNow && localApe && (isGun(want) ? toolGrip(localApe, 'R', o) : knifeGrip(localApe, 'R', o)))) { const P = toolPose(1); if (HAMMER_WHY[want]) hammerPC(o, P); else { o.position.copy(P.p); o.quaternion.copy(P.q); o.scale.setScalar(1); o.updateMatrixWorld(true); } } }
+  const flying = want === 'ownerHammer' && clock.t - (OWNER.summonAt ?? -9) < 0.4;   // the owner hammer flies from the sky into your hand
+  if (flying) { const o = OWNER.objs.ownerHammer, P = toolPose(1), k = (clock.t - OWNER.summonAt) / 0.4, e = 1 - (1 - k) ** 3; o.position.copy(OWNER.summonFrom).lerp(P.p, e); o.quaternion.copy(P.q); }
+  if (want && !DEATH.on && !flying) { const o = OWNER.objs[want]; if (slashing) slashPose(o); else if (!(xrNow && localApe && (isGun(want) ? toolGrip(localApe, 'R', o) : knifeGrip(localApe, 'R', o)))) { const P = toolPose(1); if (HAMMER_WHY[want]) hammerPC(o, P); else { o.position.copy(P.p); o.quaternion.copy(P.q); o.scale.setScalar(1); o.updateMatrixWorld(true); } } }
   if (!xrNow) updateTrail(slashing ? OWNER.objs.knife : null, slashing && sk < 0.6);
   const lt = leftTool();
   for (const k of LEFT_TOOLS) { const ob = OWNER.objs['L_' + k]; if (ob) ob.visible = k === lt && !DEATH.on; }
@@ -7759,12 +7769,37 @@ function ownerBan(r, why) {
   net.send({ t: 'ownerBan', id: r.id, why });
   sfxAt(pickOne(goreSounds('punch')), r.h.p, 1, 0.6, 0.7, 4, 40);
 }
+// ---- the owner hammer: enabled in the menu, it's not there until you hold grip. Then lightning strikes around you
+// and it flies into your hand. It kicks like the kick hammer, and it's gold.
+const LIGHTNING = [];
+function ownerHammerStep() {
+  const armed = !!MOD.ownerHammer && toolsOn() && !DEATH.on;
+  const gripping = xrGrip[0] > 0.6 || xrGrip[1] > 0.6 || keys.has('KeyE');
+  if (!armed || !gripping) { OWNER.hammerOut = false; }
+  else if (!OWNER.hammerOut) {
+    OWNER.hammerOut = true; OWNER.summonAt = clock.t;
+    const head = headWorld(), fwd = new V3(0, 0, -1).applyQuaternion(headWorldQ());
+    OWNER.summonFrom = head.clone().addScaledVector(fwd, 3).add(new V3(0, 1.5, 0));
+    spawnLightning(head);
+  }
+  for (const b of LIGHTNING.filter(b => clock.t > b.until)) { scene.remove(b.line); b.line.geometry.dispose(); LIGHTNING.splice(LIGHTNING.indexOf(b), 1); }
+}
+function spawnLightning(at) {
+  const ground = at.y - 1.7, top = ground + 6;
+  for (let i = 0; i < 6; i++) {
+    const a = Math.random() * Math.PI * 2, r = 2 + Math.random() * 3, x = at.x + Math.cos(a) * r, z = at.z + Math.sin(a) * r;
+    const pts = [];
+    for (let k = 0; k <= 8; k++) { const t = k / 8, j = k > 0 && k < 8 ? 0.5 : 0; pts.push(new V3(x + (Math.random() - 0.5) * j, top + (ground - top) * t, z + (Math.random() - 0.5) * j)); }
+    const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: 0xbfe9ff }));
+    scene.add(line); LIGHTNING.push({ line, until: clock.t + 0.5 });
+  }
+}
 function ownerKick(r) {   // the KICK HAMMER: out of the game (they can come back; a ban's the BAN HAMMER)
   if (clock.t - OWNER.swingAt < 1) return; OWNER.swingAt = clock.t;
   net.send({ t: 'ownerKick', id: r.id });
   sfxAt(pickOne(goreSounds('punch')), r.h.p, 1, 0.75, 0.85, 4, 40);
 }
-function hammerDown(r, kind) { if (kind === 'kickHammer') ownerKick(r); else if (kind === 'deathHammer') ownerDeath(r); else if (kind === 'freezeHammer') ownerFreezeHammer(r); else ownerBan(r, HAMMER_WHY[kind]); }
+function hammerDown(r, kind) { if (kind === 'kickHammer' || kind === 'ownerHammer') ownerKick(r); else if (kind === 'deathHammer') ownerDeath(r); else if (kind === 'freezeHammer') ownerFreezeHammer(r); else ownerBan(r, HAMMER_WHY[kind]); }
 function ownerFreezeHammer(r) {   // the FREEZE HAMMER: freezes them, and the next hit lets them go
   if (clock.t - OWNER.swingAt < 0.6) return; OWNER.swingAt = clock.t;
   net.send({ t: 'ownerFreezeHammer', id: r.id }); sfxAt(pickOne(goreSounds('punch')), r.h.p, 1, 0.6, 0.7, 4, 40);
@@ -11945,7 +11980,7 @@ const mainLoop = (time, frame) => {
   for (const r of remotes.values()) { r.voice = levelOf(r.analyser); r.update(dt); }
   pt('remotes');
   updateTempMonke(dt);
-  syncGrinners(dt); updateMonkeys(dt); pt('grinner+monkey'); updateMonsters(dt); pt('monsters'); updateHolds(dt, xr); updateGore(dt); updateScreenBlood(dt); pt('gore'); updateV46(dt, xr); powersStep(); caveStep(dt, xr); machinesStep(dt, xr); drawSafeZones(); updateDiscordAsk(dt); updateMorphs(dt); pt('v46');
+  syncGrinners(dt); updateMonkeys(dt); pt('grinner+monkey'); updateMonsters(dt); pt('monsters'); updateHolds(dt, xr); updateGore(dt); updateScreenBlood(dt); pt('gore'); updateV46(dt, xr); ownerHammerStep(); powersStep(); caveStep(dt, xr); machinesStep(dt, xr); drawSafeZones(); updateDiscordAsk(dt); updateMorphs(dt); pt('v46');
   updateListener();
   sendState(dt);
   pt('net');
