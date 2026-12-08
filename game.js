@@ -3864,13 +3864,14 @@ function playersPress(v) {
 function playersLeft() { PLAYERS.view = null; PLAYERS.on.clear(); ftReset(); }
 
 // ---- FREEZE TAG (the pod's button): two teams, a freeze hammer for everyone who's in, and the host runs the round
-const FTC = { joined: false, phase: 'wait', endsAt: 0, team: '' };
+const FTC = { joined: false, phase: 'wait', endsAt: 0, team: '', base: null };
 function ftBase() { return profile.room.endsWith('-FREEZE') ? profile.room.slice(0, -7) : profile.room; }   // the room you were in before
 function ftFreezeRoom() { return roomCodeOf(ftBase()).slice(0, 21) + '-FREEZE'; }   // e.g. PUBLIC -> PUBLIC-FREEZE
 function ftPress() {   // the pod: go to the FREEZE room of the room you're in, or back out of it
   if (!net.open) { Toast.show(1, 'FREEZE TAG', 'NOT CONNECTED', true); return; }
   const inFreeze = roomCodeOf(profile.room).endsWith('-FREEZE');
-  profile.room = inFreeze ? ftBase() : ftFreezeRoom();
+  if (inFreeze) { profile.room = FTC.base || ftBase(); FTC.base = null; }   // back to the exact room you came from
+  else { FTC.base = profile.room; profile.room = ftFreezeRoom(); }
   net.send({ t: 'room', room: profile.room });
 }
 function ftReset() {
@@ -3895,6 +3896,23 @@ function onFtState(m) {
 }
 function onFtRound() { Toast.show(1, 'FREEZE TAG', 'ROUND ON: FREEZE THE OTHER TEAM', false); }
 function onFtEnd(m) { Toast.show(1, 'FREEZE TAG', m.winner ? 'TEAM ' + m.winner + ' WINS' : 'TIME UP: NO WINNER', false); }
+// the cyan FREEZE TAG sign above the pod's button (made in code: the map's own sign isn't in this build)
+const FTSIGN = { button: null };
+function ftSignStep() {
+  const b = (typeof INTER !== 'undefined' && INTER.modeButtons || []).find(x => x.room === 'TRAITOR');
+  if (!b || FTSIGN.button === b) return;
+  if (FTSIGN.mesh) { scene.remove(FTSIGN.mesh); FTSIGN.mesh.material.map.dispose(); FTSIGN.mesh.material.dispose(); FTSIGN.mesh.geometry.dispose(); }
+  const c = document.createElement('canvas'); c.width = 512; c.height = 128;
+  const g = c.getContext('2d'); g.clearRect(0, 0, 512, 128);
+  g.font = 'bold 84px Arial, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.shadowColor = '#00e5ff'; g.shadowBlur = 24; g.fillStyle = '#00f0ff'; g.fillText('Freeze Tag', 256, 66);
+  const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
+  const mat = new THREE.MeshBasicMaterial({ map: tex, transparent: true, toneMapped: false, depthWrite: false, side: THREE.DoubleSide });
+  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(1.4, 0.35), mat);
+  mesh.position.set(b.at[0], b.at[1] + 1.1, b.at[2]);
+  scene.add(mesh);
+  FTSIGN.button = b; FTSIGN.mesh = mesh;
+}
 function ftSwing(r) {   // a hit with the freeze hammer, in Freeze Tag
   if (clock.t - OWNER.swingAt < 0.6) return; OWNER.swingAt = clock.t;
   net.send({ t: 'ftHit', id: r.id }); sfxAt(pickOne(goreSounds('punch')), r.h.p, 1, 0.6, 0.7, 4, 40);
@@ -12140,7 +12158,7 @@ const mainLoop = (time, frame) => {
   for (const r of remotes.values()) { r.voice = levelOf(r.analyser); r.update(dt); }
   pt('remotes');
   updateTempMonke(dt);
-  syncGrinners(dt); updateMonkeys(dt); pt('grinner+monkey'); updateMonsters(dt); pt('monsters'); updateHolds(dt, xr); updateGore(dt); updateScreenBlood(dt); pt('gore'); updateV46(dt, xr); ownerHammerStep(); powersStep(); caveStep(dt, xr); machinesStep(dt, xr); drawSafeZones(); updateDiscordAsk(dt); updateMorphs(dt); pt('v46');
+  syncGrinners(dt); updateMonkeys(dt); pt('grinner+monkey'); updateMonsters(dt); pt('monsters'); updateHolds(dt, xr); updateGore(dt); updateScreenBlood(dt); pt('gore'); updateV46(dt, xr); ownerHammerStep(); ftSignStep(); powersStep(); caveStep(dt, xr); machinesStep(dt, xr); drawSafeZones(); updateDiscordAsk(dt); updateMorphs(dt); pt('v46');
   updateListener();
   sendState(dt);
   pt('net');
