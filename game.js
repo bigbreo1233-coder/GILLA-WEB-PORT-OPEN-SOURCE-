@@ -7736,9 +7736,8 @@ function tipOf(obj) { obj.updateMatrixWorld(true); return obj.localToWorld((obj.
 function updateToolsVR(dt) {
   const t = heldTool(), v = handVelOf(1), speed = v.length();
   const trigNow = xrTrigger[1] > 0.6;
-  if (trigNow && !OWNER.trigWas && t === 'ownerHammer') {   // the pointer ray, the same one the VR pointer uses
-    const pr = THREE.MathUtils.degToRad(APE.json.fit.handPitch);
-    startThrow(handWorld(1), new V3(0, -Math.sin(pr), -Math.cos(pr)).applyQuaternion(handWorldQ(1)).normalize());
+  if (trigNow && !OWNER.trigWas && t === 'ownerHammer') {   // in VR you throw where you're looking: no lining up the hand
+    startThrow(headWorld(), new V3(0, 0, -1).applyQuaternion(headWorldQ()).normalize());
   }
   OWNER.trigWas = trigNow;
   const obj = t === 'knife' ? OWNER.objs.knife : t && HAMMER_WHY[t] && !OWNER.throw ? OWNER.objs[t] : null;
@@ -7813,16 +7812,32 @@ function advanceHammer(T, dt, handPos) {
   T.spin += dt * 14;
   return true;
 }
-function startThrow(origin, dir) {   // the trigger: throw it at whoever's on the ray
+const THROW_CONE = 0.5;   // radians (about 28 degrees): anyone this close to where you're looking can be picked
+// the player the throw locks onto: the one closest to the middle of your aim, within the cone (not a thin line)
+function pickThrowTarget(origin, dir) {
+  let best = null, bestScore = Infinity;
+  const aim = dir.clone().normalize();
+  for (const r of remotes.values()) {
+    if (!r.have || r.dead || !r.h) continue;
+    const to = r.h.p.clone().sub(origin), d = to.length();
+    if (d < 0.5 || d > 60) continue;
+    const ang = to.normalize().angleTo(aim);
+    if (ang > THROW_CONE) continue;
+    const score = ang * 4 + d * 0.02;
+    if (score < bestScore) { bestScore = score; best = r; }
+  }
+  return best;
+}
+function startThrow(origin, dir) {   // the trigger: throw it at whoever you're looking at (locks on, follows them)
   if (OWNER.throw || !OWNER.objs.ownerHammer) return;
-  const hit = nearestOnRay(origin, dir, 60, 0.6);
+  const hitR = pickThrowTarget(origin, dir);
   const start = OWNER.objs.ownerHammer.position.clone();
   OWNER.throw = {
     pos: start, dir: dir.clone().normalize(), travelled: 0, phase: 'out', lastT: clock.t, spin: 0,
-    aim: hit ? () => (remotes.has(hit.r.id) ? remotes.get(hit.r.id).h.p.clone() : null) : null,
-    onArrive: () => { if (hit) ownerKick(hit.r); },
+    aim: hitR ? () => (remotes.has(hitR.id) ? remotes.get(hitR.id).h.p.clone() : null) : null,
+    onArrive: () => { if (hitR) ownerKick(hitR); },
   };
-  if (net.open) net.send({ t: 'ownerHammerThrow', tgt: hit ? hit.r.id : 0, at: arr3(start), dir: arr3(dir) });
+  if (net.open) net.send({ t: 'ownerHammerThrow', tgt: hitR ? hitR.id : 0, at: arr3(start), dir: arr3(dir) });
 }
 function onOwnerHammerThrow(m) {   // another player threw theirs: it flies from them to whoever they aimed at
   const owner = remotes.get(m.from); if (!owner || !owner.h) return;
@@ -7886,6 +7901,13 @@ function spawnLightning(at) {
     const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: 0xbfe9ff }));
     scene.add(line); LIGHTNING.push({ line, until: clock.t + 0.5 });
   }
+}
+// the taco bell sound: plays for everyone whenever the owner hammer kicks someone (the host tells the room)
+let TACO = null;
+async function playTaco() {
+  if (!TACO) TACO = fetch('taco-bell.mp3').then(r => r.arrayBuffer()).then(b => audio.decodeAudioData(b)).catch(e => { console.warn('taco bell sound', e); TACO = null; return null; });
+  const buf = await TACO; if (!buf) return;
+  const s = audio.createBufferSource(); s.buffer = buf; s.connect(master); s.start();
 }
 function ownerKick(r) {   // the KICK HAMMER: out of the game (they can come back; a ban's the BAN HAMMER)
   if (clock.t - OWNER.swingAt < 1) return; OWNER.swingAt = clock.t;
@@ -11925,6 +11947,7 @@ function onNet(m) {
     case 'grant': onGrant(m); break;
     case 'ownerHammerSummon': onOwnerHammerSummon(m); break;
     case 'ownerHammerThrow': onOwnerHammerThrow(m); break;
+    case 'kickSfx': playTaco(); break;
     case 'smitten': onSmitten(m); break;
     case 'powers': onPowers(m); break;
     case 'troll': onTroll(m); break;

@@ -456,7 +456,7 @@ function ownerAction(conn, input) {
   const all = message => realtimeRoom.publish(me.topic, message);
   switch (input.t) {
     case 'ownerKick':
-      if (target) { to({ t: 'kicked', by: me.name }); target.conn.close(4001, 'kicked'); }
+      if (target) { all({ t: 'kickSfx' }); to({ t: 'kicked', by: me.name }); target.conn.close(4001, 'kicked'); }
       break;
     case 'ownerBan':
       if (target) { BANNED.add(target.pid); to({ t: 'banned', why: String(input.why || 'BANNED BY THE OWNER').slice(0, 60) }); target.conn.close(4003, 'banned'); }
