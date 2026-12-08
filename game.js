@@ -7928,7 +7928,8 @@ function ownerToolsExclusive() {   // one tool in your right hand at a time: the
   if (!toolsOn()) { for (const [, k] of OWNER_ITEMS) MOD[k] = false; return; }
   { const ok = new Set(OWNER.on ? roleItems().map(i => i[1]) : [...rightKinds(), ...leftKinds()]); if (CARRY.kind) ok.add(CARRY.kind); for (const [, k] of OWNER_ITEMS) if (!ok.has(k)) MOD[k] = false; }   // (only your page's tools: the owner's, a mod's, a modeler's, MOD MENU WARS', or one picked up)
   for (const side of [RIGHT_TOOLS, LEFT_TOOLS]) { const on = side.filter(k => MOD[k]); if (on.length > 1) { const fresh = on.find(k => !OWNER.prev[k]) || on[on.length - 1]; for (const k of on) if (k !== fresh) MOD[k] = false; ModMenu.open && ModMenu.draw(); } }
-  const now = heldTool(), shown = now === 'knife' && MOD.knife ? 'knife' : isGun(now) ? now : now && HAMMER_WHY[now] ? now : null;
+  const now = heldTool(), landing = now === 'ownerHammer' && clock.t - (OWNER.summonAt ?? -9) < OWNER_FLY_SECS;   // (others see it once it's in your hand)
+  const shown = landing ? null : now === 'knife' && MOD.knife ? 'knife' : isGun(now) ? now : now && HAMMER_WHY[now] ? now : null;
   const shownL = leftTool();
   if ((shown !== OWNER.shown || shownL !== OWNER.shownL) && net.open) { OWNER.shown = shown; OWNER.shownL = shownL; net.send({ t: 'ownerTool', tool: shown, left: shownL }); }
   OWNER.prev = Object.fromEntries([...RIGHT_TOOLS, ...LEFT_TOOLS].map(k => [k, !!MOD[k]]));
@@ -8504,7 +8505,7 @@ function updateMorphs(dt) {   // (after everything else that shows or hides the 
     const head = headWorld(); morphGait(MORPH.local, head, dt); MORPH.local.drive(head, headWorldQ(), hands, dt, myFingers());
     localApe.root.visible = false;
   }
-  for (const r of remotes.values()) {
+  for (const r of remotes.values()) { try {
     const want = (r.morph || r.sbMon) && r.have && !r.dead && r.id !== hunter ? (r.morph || r.sbMon) : '';
     if (r.morphAv && r.morphAv.morph !== want) { dropMorph(r.morphAv); r.morphAv = null; }
     if (want && !r.morphAv) r.morphAv = morphAvatar(want, false);
@@ -8512,7 +8513,7 @@ function updateMorphs(dt) {   // (after everything else that shows or hides the 
       const hands = [{ pos: r.hands[0].pos.clone(), quat: r.hands[0].quat.clone() }, { pos: r.hands[1].pos.clone(), quat: r.hands[1].quat.clone() }];
       morphGait(r.morphAv, r.h.p, dt); r.morphAv.drive(r.h.p.clone(), r.h.q.clone(), hands, dt, (r.target && r.target.f) || NO_FINGERS); r.ape.root.visible = false;
     }
-  }
+  } catch (error) { console.error('remote morph failed for', r.name, error); } }
 }
 // ===== The owner's POWERS page: INVINCIBLE (nothing can hurt, hold, freeze or kill you, and the monsters don't come
 //       after you; the server refuses it all too) and GIANT (2.5 times your size; grip someone and they're in your hand:
