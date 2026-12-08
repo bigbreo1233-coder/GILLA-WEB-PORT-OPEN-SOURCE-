@@ -7777,18 +7777,36 @@ function ownerBan(r, why) {
 // ---- the owner hammer: enabled in the menu, it's not there until you hold grip. Then lightning strikes around you
 // and it flies into your hand. It kicks like the kick hammer, and it's gold.
 const LIGHTNING = [];
-const OWNER_FLY_SECS = 1.1;
+const OWNER_FLY_SECS = 0.55;
+const REMOTE_FLIGHTS = [];   // the owner hammers flying in on other players' screens
 function ownerHammerStep() {
   const armed = !!MOD.ownerHammer && toolsOn() && !DEATH.on;
   const gripping = xrGrip[0] > 0.6 || xrGrip[1] > 0.6 || keys.has('KeyE');
   if (!armed || !gripping) { OWNER.hammerOut = false; }
   else if (!OWNER.hammerOut) {
     OWNER.hammerOut = true; OWNER.summonAt = clock.t;
+    if (net.open) net.send({ t: 'ownerHammerSummon' });   // everyone sees it
     const head = headWorld(), fwd = new V3(0, 0, -1).applyQuaternion(headWorldQ());
     OWNER.summonFrom = head.clone().addScaledVector(fwd, 16).add(new V3(0, 9, 0));   // far out and high up, it falls in
     spawnLightning(head);
   }
+  for (const f of REMOTE_FLIGHTS.filter(f => clock.t - f.t0 >= OWNER_FLY_SECS || !remotes.has(f.r.id))) { scene.remove(f.o); REMOTE_FLIGHTS.splice(REMOTE_FLIGHTS.indexOf(f), 1); }
+  for (const f of REMOTE_FLIGHTS) {
+    const k = (clock.t - f.t0) / OWNER_FLY_SECS, e = 1 - (1 - k) ** 3;
+    const hand = f.r.h.p.clone().addScaledVector(new V3(0, 0, -1).applyQuaternion(f.r.h.q), 0.4).add(new V3(0, -0.2, 0));
+    f.o.position.lerpVectors(f.from, hand, e);
+    f.o.quaternion.copy(f.r.h.q).multiply(new Q().setFromAxisAngle(new V3(0, 1, 0), (1 - e) * Math.PI * 8));
+  }
   for (const b of LIGHTNING.filter(b => clock.t > b.until)) { scene.remove(b.line); b.line.geometry.dispose(); LIGHTNING.splice(LIGHTNING.indexOf(b), 1); }
+}
+// another player's owner hammer summon: lightning round them, and their hammer comes in from the sky
+function onOwnerHammerSummon(m) {
+  const r = remotes.get(m.from); if (!r || !r.h) return;
+  const at = r.h.p.clone();
+  spawnLightning(at);
+  const from = at.clone().addScaledVector(new V3(0, 0, -1).applyQuaternion(r.h.q), 16).add(new V3(0, 9, 0));
+  const o = hammerModel('ownerHammer'); scene.add(o); o.position.copy(from);
+  REMOTE_FLIGHTS.push({ r, o, from, t0: clock.t });
 }
 function spawnLightning(at) {
   const ground = at.y - 1.7, top = ground + 6;
@@ -11834,6 +11852,7 @@ function onNet(m) {
     case 'morph': onMorphNet(m); break;
     case 'kicked': onKicked(m); break;
     case 'grant': onGrant(m); break;
+    case 'ownerHammerSummon': onOwnerHammerSummon(m); break;
     case 'smitten': onSmitten(m); break;
     case 'powers': onPowers(m); break;
     case 'troll': onTroll(m); break;

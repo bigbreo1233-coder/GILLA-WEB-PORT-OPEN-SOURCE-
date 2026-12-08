@@ -420,7 +420,13 @@ function ownerGrantAction(conn, input) {
     realtimeRoom.publish(me.topic, { t: 'freeze', id: target.id, hold: on, off: !on });
     return;
   }
-  if (what === 'cheese') { target.conn.send({ t: 'grant', kind: 'cheese', on }); if (on) conn.cheesed.add(target.conn); else conn.cheesed.delete(target.conn); return; }
+  if (what === 'cheese') {
+    target.conn.send({ t: 'grant', kind: 'cheese', on });
+    if (on) conn.cheesed.add(target.conn); else conn.cheesed.delete(target.conn);
+    target.morph = on ? 'Cheesepulled' : '';
+    realtimeRoom.publish(me.topic, { t: 'morph', id: target.id, k: target.morph, from: target.id });   // everyone sees it, not just the target
+    return;
+  }
   if (!GIVE_KINDS.includes(what)) return;
   if (on) { target.conn.grants.add(what); conn.givenTo.push({ conn: target.conn, kind: what }); }
   else { target.conn.grants.delete(what); conn.givenTo = conn.givenTo.filter(g => !(g.conn === target.conn && g.kind === what)); }
@@ -431,7 +437,11 @@ function revokeOwnerGrants(conn) {
   for (const pid of conn.bannedByMe) BANNED.delete(pid);
   for (const g of conn.givenTo) { g.conn.grants.delete(g.kind); if (!g.conn.dead) g.conn.send({ t: 'grant', kind: g.kind, on: false }); }
   for (const t of conn.givenOwner) { t.isOwner = false; if (!t.dead) t.send({ t: 'owner', on: false }); }
-  for (const t of conn.cheesed) if (!t.dead) t.send({ t: 'grant', kind: 'cheese', on: false });
+  for (const t of conn.cheesed) {
+    if (!t.dead) t.send({ t: 'grant', kind: 'cheese', on: false });
+    const pl = players.get(t.id);
+    if (pl) { pl.morph = ''; realtimeRoom.publish(pl.topic, { t: 'morph', id: pl.id, k: '', from: pl.id }); }
+  }
   for (const t of conn.frozen) realtimeRoom.publish(t.topic, { t: 'freeze', id: t.id, off: true });
   conn.frozen.clear();
   conn.givenTo = []; conn.bannedByMe.clear(); conn.givenOwner.clear(); conn.cheesed.clear();
