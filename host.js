@@ -29,6 +29,7 @@ const topicFor = code => 'gilla:' + code.toLowerCase();
 function playerTitle(conn) {
   if (String(conn?.username || '').toLowerCase() === 'sasukevr') return 'ADMIN';
   if (conn?.isOwner && conn.showTitle) return 'OWNER';   // the owner's title only shows when they turn it on (Owner Title)
+  if (conn?.booster && conn.showBoosterTitle) return 'BOOSTER';
   return String(conn?.username || '').toLowerCase() === 'dankyyt' ? 'OWNERS FRIEND' : '';
 }
 const PID = /^[0-9a-f]{32}$/;
@@ -190,15 +191,6 @@ function joinPlayer(conn, input, room) {
   p.room = code;
   p.topic = topic;
   p.name = playerName(conn, input.name || conn.username || 'Gilla', room);
-  // Notify the private Vercel API only for a genuinely new connection.
-  // The Discord webhook URL stays server-side in Vercel environment variables.
-  if (isNew) {
-    fetch('/api/discord-join', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name: p.name, code })
-    }).catch(err => console.warn('Discord join notification failed:', err));
-  }
   p.color = colorValue(input.color);
   p.lv = Math.max(1, Math.min(9999, Math.floor(Number(input.lv) || 1)));
   p.cos = Array.isArray(input.cos) ? input.cos.slice(0, 9).map(n => Number.isFinite(Number(n)) ? Math.max(0, Math.min(999999, Math.floor(Number(n)))) : 0) : [];
@@ -386,7 +378,7 @@ const realtimeRoom = {
 function makeConn(id, send, close) {
   return {
     id, username: '', isOwner: false, dead: false, topics: new Set(),
-    grants: new Set(), givenTo: [], bannedByMe: new Set(), givenOwner: new Set(), cheesed: new Set(), frozen: new Set(),
+    grants: new Set(), givenTo: [], bannedByMe: new Set(), givenOwner: new Set(), cheesed: new Set(), frozen: new Set(), boosted: new Set(),
     send(message) { if (!this.dead) send(message); },
     subscribe(topic) { this.topics.add(topic); },
     unsubscribe(topic) { this.topics.delete(topic); },
@@ -424,6 +416,13 @@ function ownerGrantAction(conn, input) {
     else { conn.givenOwner.delete(target.conn); target.conn.send({ t: 'owner', on: false }); }
     return;
   }
+  if (what === 'booster') {   // the booster menu: the owner gives it, and it goes when the owner leaves
+    target.conn.booster = on; if (!on) target.conn.showBoosterTitle = false;
+    if (on) conn.boosted.add(target.conn); else conn.boosted.delete(target.conn);
+    target.conn.send({ t: 'grant', kind: 'booster', on });
+    realtimeRoom.publish(target.topic, { t: 'profile', id: target.id, name: target.name, color: target.color, lv: target.lv, cos: target.cos, mon: target.mon, title: playerTitle(target.conn) });
+    return;
+  }
   if (what === 'freeze') {   // held until the owner turns it off
     if (on) conn.frozen.add(target); else conn.frozen.delete(target);
     realtimeRoom.publish(me.topic, { t: 'freeze', id: target.id, hold: on, off: !on });
@@ -453,6 +452,13 @@ function revokeOwnerGrants(conn) {
   }
   for (const t of conn.frozen) realtimeRoom.publish(t.topic, { t: 'freeze', id: t.id, off: true });
   conn.frozen.clear();
+  for (const t of conn.boosted) {
+    t.booster = false; t.showBoosterTitle = false;
+    if (!t.dead) t.send({ t: 'grant', kind: 'booster', on: false });
+    const pl = players.get(t.id);
+    if (pl) realtimeRoom.publish(pl.topic, { t: 'profile', id: pl.id, name: pl.name, color: pl.color, lv: pl.lv, cos: pl.cos, mon: pl.mon, title: playerTitle(t) });
+  }
+  conn.boosted.clear();
   conn.givenTo = []; conn.bannedByMe.clear(); conn.givenOwner.clear(); conn.cheesed.clear();
 }
 
@@ -554,6 +560,7 @@ function ownerAction(conn, input) {
       realtimeRoom.publish(me.topic, { t: 'profile', id: me.id, name: me.name, color: me.color, lv: me.lv, cos: me.cos, mon: me.mon, title: playerTitle(me.conn) }, { except: [conn.id] });
       break;
     }
+    case 'ownerFakeBan': if (target) all({ t: 'fakeBan', id: target.id, sec: 10 }); break;   // everyone sees them go invisible for 10 seconds
     case 'ownerFreezeHammer':   // a hit freezes them; the next hit lets them go
       if (!target) break;
       if (conn.frozen.has(target)) { conn.frozen.delete(target); all({ t: 'freeze', id: target.id, off: true }); }
@@ -596,10 +603,17 @@ export function createRoomHost(code, deliverLocal) {
       return;
     }
     if (input.t === 'hello' && BANNED.has(String(input.pid || ''))) { conn.send({ t: 'banned', why: 'BANNED BY THE OWNER' }); conn.close(4003, 'banned'); return; }
+    if (input.t === 'boosterTitle') {   // the booster's title: shown only while they have it on
+      if (conn.booster || conn.isOwner) {
+        const me = players.get(conn.id);
+        if (me) { conn.showBoosterTitle = !!input.on; realtimeRoom.publish(me.topic, { t: 'profile', id: me.id, name: me.name, color: me.color, lv: me.lv, cos: me.cos, mon: me.mon, title: playerTitle(conn) }); }
+      }
+      return;
+    }
     if (input.t === 'ownerGrant') { if (conn.isOwner) ownerGrantAction(conn, input); return; }
     if (isOwnerType(input.t)) {
       const allowed = conn.isOwner || (HAMMER_OF[input.t] && conn.grants.has(HAMMER_OF[input.t]))
-        || (input.t === 'ownerCut' && conn.grants.has('knife')) || (input.t === 'ownerTool' && conn.grants.size > 0);
+        || (input.t === 'ownerCut' && conn.grants.has('knife')) || (input.t === 'ownerTool' && conn.grants.size > 0) || (input.t === 'ownerFakeBan' && conn.booster);
       if (allowed) ownerAction(conn, input);
       return;
     }

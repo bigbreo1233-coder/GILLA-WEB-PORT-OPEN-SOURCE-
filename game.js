@@ -1521,7 +1521,7 @@ class Ape {
     }
   }
 }
-const TITLE_LOOK = { OWNER: ['#fff0a1', '#ff9b19'], 'OWNERS FRIEND': ['#b9ffff', '#00c6dc'], ADMIN: ['#ffb8ec', '#eb3db7'], MOD: ['#7fd8ff', '#2f7bff'], MODELER: ['#9dff8a', '#21b04a'] };
+const TITLE_LOOK = { OWNER: ['#fff0a1', '#ff9b19'], 'OWNERS FRIEND': ['#b9ffff', '#00c6dc'], ADMIN: ['#ffb8ec', '#eb3db7'], MOD: ['#7fd8ff', '#2f7bff'], MODELER: ['#9dff8a', '#21b04a'], BOOSTER: ['#ffb3ea', '#ff3fb0'] };
 function nameSprite(label, title) {   // the name tag (a staff member's title over it)
   const tl = title && TITLE_LOOK[title], owner = title === 'OWNER', friend = title === 'OWNERS FRIEND', admin = title === 'ADMIN', prominent = owner || friend || admin, c = document.createElement('canvas'); c.width = 256; c.height = prominent ? 126 : tl ? 104 : 64; const g = c.getContext('2d'), y0 = prominent ? 52 : tl ? 40 : 0;
   if (tl) {
@@ -1839,7 +1839,7 @@ const PixelFont = {
 };
 // GillaBoardLook: the boards' shared look
 const Look = {
-  White: [[255, 255, 255, 255], [232, 232, 232, 255]], Soft: [[214, 214, 214, 255], [190, 190, 190, 255]], Dim: [[138, 138, 138, 255], [112, 112, 112, 255]],
+  White: [[255, 255, 255, 255], [232, 232, 232, 255]], Pink: [[255, 128, 214, 255], [236, 56, 168, 255]], Soft: [[214, 214, 214, 255], [190, 190, 190, 255]], Dim: [[138, 138, 138, 255], [112, 112, 112, 255]],
   Band: G32(8), OtherBand: G32(13), PickedBand: G32(62), Dots: G32(176), Edge: G32(58), Solid: G32(240),
   backs: new Map(),
   clear(px, w, h) {
@@ -3837,7 +3837,7 @@ function setSize(s) {   // the rig scaled (what you see), the collider and the r
 // ---- the owner's PLAYERS page: a button per player, and a page of toggles for that player.
 // The toggles go away when you leave the room (playersLeft) and the host undoes them when you disconnect.
 const PLAYERS = { view: null, on: new Map() };
-const GIVE_OPTIONS = [['Ban', 'ban'], ['Kick', 'kick'], ['Give Kick Hammer', 'kickHammer'], ['Give Ban Hammer', 'banHammer'], ['Give Death Hammer', 'deathHammer'], ['Give Knife', 'knife'], ['Give Gun', 'pistol'], ['Give Shotgun', 'shotgun'], ['Give Owner menu', 'owner'], ['Freeze', 'freeze'], ['Cheesepullify', 'cheese']];
+const GIVE_OPTIONS = [['Ban', 'ban'], ['Kick', 'kick'], ['Give Kick Hammer', 'kickHammer'], ['Give Ban Hammer', 'banHammer'], ['Give Death Hammer', 'deathHammer'], ['Give Knife', 'knife'], ['Give Gun', 'pistol'], ['Give Shotgun', 'shotgun'], ['Give Owner menu', 'owner'], ['Freeze', 'freeze'], ['Give Booster Menu', 'booster'], ['Cheesepullify', 'cheese']];
 function playersPage() {
   if (PLAYERS.view === null) {
     const list = [...remotes.values()].sort((a, b) => String(a.name).localeCompare(String(b.name)));
@@ -3917,13 +3917,32 @@ function ftSignStep() {
   scene.add(mesh);
   FTSIGN.button = b; FTSIGN.mesh = mesh;
 }
+function ownerFakeBan(r) {   // the fake ban hammer: looks like a ban hammer, and does a fake ban instead
+  if (clock.t - OWNER.swingAt < 0.6) return; OWNER.swingAt = clock.t;
+  net.send({ t: 'ownerFakeBan', id: r.id }); sfxAt(pickOne(goreSounds('punch')), r.h.p, 1, 0.6, 0.7, 4, 40);
+}
+function onFakeBan(m) {   // a fake ban: everyone looks invisible for a while; the target gets the notice
+  if (m.id === myId) { FAKEBAN.until = clock.t + m.sec; Toast.show(1, 'BANNED', 'jk jst wait 10 seconds', false); }
+  else { const r = remotes.get(m.id); if (r) r.fakeUntil = clock.t + m.sec; }
+}
+function fakeBanStep() {   // hides the players who are fake-banned (for the target, everyone)
+  const everyone = FAKEBAN.until > clock.t;
+  for (const r of remotes.values()) {
+    const hide = everyone || (r.fakeUntil || 0) > clock.t;
+    if (hide) { r.ape.root.visible = false; r.label.visible = false; r.fakeHid = true; }
+    else if (r.fakeHid) { r.ape.root.visible = true; r.label.visible = true; r.fakeHid = false; }
+  }
+}
 function ftSwing(r) {   // a hit with the freeze hammer, in Freeze Tag
   if (clock.t - OWNER.swingAt < 0.6) return; OWNER.swingAt = clock.t;
   net.send({ t: 'ftHit', id: r.id }); sfxAt(pickOne(goreSounds('punch')), r.h.p, 1, 0.6, 0.7, 4, 40);
 }
+const BOOST = { on: false };   // the booster menu: the owner gives it from the Players page
+const BOOSTER_ITEMS = [['Booster Title', 'boosterTitle'], ['Fake Ban Hammer', 'fakeBanHammer'], ['Pistol', 'pistol'], ['Shotgun', 'shotgun']];
+const FAKEBAN = { until: 0 };   // while you're fake-banned, everyone looks invisible to you
 const ModMenu = {
-  pix: null, mesh: null, open: false, page: 0, pressedAt: 0, yWas: false, dashAt: -10, dashWas: false, platformWas: false,
-  pages() {
+  pix: null, mesh: null, open: false, page: 0, menu: 0, pressedAt: 0, yWas: false, dashAt: -10, dashWas: false, platformWas: false,
+  rawPages() {
     const out = [];
     if (OWNER.on) out.push({ title: ({ mod: 'MOD', modeler: 'MODELER' })[OWNER.role] || 'OWNER', items: [...roleItems(), ['RGB', 'rgb']] });
     if (OWNER.on && OWNER.role === 'owner') out.push({ title: 'EVENTS', items: EVENT_ITEMS }, { title: 'MORPH', items: MORPH_ITEMS }, { title: 'POWERS', items: POWER_ITEMS });
@@ -3933,13 +3952,28 @@ const ModMenu = {
     if (worn('OpMenu') || worn('OPMenu')) out.push({ title: 'OP MODS', items: [['Fly', 'fly'], ['Fast Fly', 'fastFly'], ...((monsterSpaceActive() || modes.monster.phase === 1) ? [] : [['Noclip', 'noclip']]), ['ESP', 'esp'], ['Speed Boost', 'speed'], ['Super Jump', 'superJump'], ['Platforms (P)', 'platforms'], ['Long Arms', 'longArms'], ['Low Gravity', 'lowGrav'], ['No Gravity', 'noGrav'], ['Hover', 'hover'], ['Upside Down Gravity', 'upside'], ['Air Dash (F)', 'airDash'], ['RGB', 'rgb']] });
     try { if (TROLL.on && worn('TrollMenu')) out.push({ title: 'ULTIMATE TROLL', items: TROLL_ITEMS }); } catch { }   // (paid: the server says who has it)
     if (worn('SizeMenu')) out.push({ title: 'SIZE', items: [0.25, 0.5, 1, 1.5, 2].map(s => [s + 'x Size', 'size', s]) });
-    const split = [];
-    for (const p of out) for (let k = 0; k < p.items.length; k += 7) split.push({ title: p.items.length > 7 ? p.title + ' ' + (k / 7 + 1) + '/' + Math.ceil(p.items.length / 7) : p.title, items: p.items.slice(k, k + 7) });
-    return split;
+    if (BOOST.on) out.push({ title: 'BOOSTER', pink: true, items: BOOSTER_ITEMS });
+    return out;
+  },
+  menuList() {   // each mod menu on its own: the staff menu, OP, troll, size, booster
+    const menus = {};
+    for (const p of this.rawPages()) {
+      const name = ['OP MODS', 'ULTIMATE TROLL', 'SIZE', 'BOOSTER'].includes(p.title) ? p.title : 'STAFF';
+      (menus[name] ||= { name, pages: [] }).pages.push(p);
+    }
+    return Object.values(menus);
+  },
+  pages() {   // the menu you're on, with SWITCH MENU at the top of every page
+    const menus = this.menuList(); if (!menus.length) return [];
+    this.menu = Math.min(this.menu || 0, menus.length - 1);
+    const out = [];
+    for (const p of menus[this.menu].pages) for (let k = 0; k < p.items.length; k += 6)
+      out.push({ title: p.items.length > 6 ? p.title + ' ' + (k / 6 + 1) + '/' + Math.ceil(p.items.length / 6) : p.title, pink: p.pink, items: [['SWITCH MENU', 'switchMenu'], ...p.items.slice(k, k + 6)] });
+    return out;
   },
   refresh() { if (this.open) this.draw(); this.apply(); },
   apply() {   // what the mods do to the ape's movement
-    const any = this.pages().length > 0;
+    const any = this.menuList().length > 0;
     { let morph = ''; try { morph = MORPH.mine || SB32.mon; } catch { }   // (not loaded yet at the very start)
       const want = amGiant() ? GIANT_SIZE : morph ? MORPH_SIZE : any ? Math.min(2, Math.max(0.25, +MOD.size || 1)) : 1; if (want !== SIZE) setSize(want); }   // (the SIZE menu, or a MORPH: twice your size)
     CFG.gravity = !any ? MOD_BASE.gravity : MOD.noGrav ? 0 : MOD.upside ? -MOD_BASE.gravity : MOD.lowGrav ? MOD_BASE.gravity * 0.4 : MOD.hover ? MOD_BASE.gravity * 0.15 : MOD_BASE.gravity;
@@ -3951,13 +3985,14 @@ const ModMenu = {
     this.page = Math.min(this.page, pages.length - 1);
     const p = pages[this.page], P = this.pix || (this.pix = new Pix(256, 256));
     P.look();
-    P.line(TITLE, 128, 8, p.title, { scale: 2, colours: Look.White }, true);
+    P.line(TITLE, 128, 8, p.title, { scale: 2, colours: p.pink ? Look.Pink : Look.White }, true);
     Look.rule(P.px, 256, 256, 10, 245, 30);
     p.items.forEach(([label, key, val], i) => {
       const y = 38 + i * 26, on = val !== undefined ? MOD[key] === val : ghostMenuOn(key);
       P.fill(10, y, 236, 22, on ? Look.PickedBand : (i & 1 ? Look.Band : Look.OtherBand));
       P.line(TEXT, 18, y + 8, label, { scale: 1, bold: on, colours: on ? Look.White : Look.Soft });
-      P.line(TEXT, 236 - TEXT.measure(on ? 'ON' : 'OFF', 1), y + 8, on ? 'ON' : 'OFF', { scale: 1, colours: on ? Look.White : Look.Dim });
+      const word = key === 'switchMenu' ? 'NEXT' : on ? 'ON' : 'OFF';
+      P.line(TEXT, 236 - TEXT.measure(word, 1), y + 8, word, { scale: 1, colours: on ? Look.White : Look.Dim });
     });
     P.line(TEXT, 128, 230, pages.length > 1 ? 'PAGE ' + (this.page + 1) + '/' + pages.length + '  POKE THE TITLE' : 'POKE A MOD', { scale: 1, colours: Look.Dim }, true);
     P.show();
@@ -3973,6 +4008,7 @@ const ModMenu = {
     if (py < 32) { this.page = (this.page + 1) % pages.length; this.draw(); sfx('audio/Shop_Click.ogg', this.mesh.position, 0.6); return; }
     const i = Math.floor((py - 38) / 26), it = p.items[i]; if (!it) return;
     const [, key, val] = it;
+    if (key === 'switchMenu') { this.menu = (this.menu + 1) % this.menuList().length; this.page = 0; this.draw(); sfx('audio/Shop_Click.ogg', this.mesh.position, 0.6); return; }
     if (key === 'pl') { this.page = 0; playersPress(val); this.apply(); this.draw(); sfx('audio/Shop_Click.ogg', this.mesh.position, 0.6); return; }
     if (key === 'ghostTint') { GHOST_TROLL.tint = !GHOST_TROLL.tint; applyGhostTint(); }
     else if (key === 'ghostWisps') setGhostWisps(!GHOST_TROLL.wisps);
@@ -3983,6 +4019,7 @@ const ModMenu = {
     if (key === 'lowGrav' && MOD.lowGrav) MOD.noGrav = MOD.upside = false;
     os.punching = MOD.punching || os.punching;
     if (key === 'ownerTitle') net.send({ t: 'ownerTitle', on: !!MOD.ownerTitle });   // the room shows (or hides) your OWNER title
+    if (key === 'boosterTitle') net.send({ t: 'boosterTitle', on: !!MOD.boosterTitle });
     sfx('audio/Shop_Toggle.ogg', this.mesh.position, 0.6); haptic(1, 0.3, 30);
     this.apply(); this.draw();
   },
@@ -7459,7 +7496,7 @@ const MOD_ITEMS = [['Ban Hammer (1 Day)', 'banHammer'], ['Kick Hammer', 'kickHam
 const MODELER_ITEMS = [['Kick Hammer', 'kickHammer'], ['Knife', 'knife'], ['Freeze Ray', 'freezeRay']];   // a modeler's page
 function roleItems() { return OWNER.role === 'mod' ? MOD_ITEMS : OWNER.role === 'modeler' ? MODELER_ITEMS : OWNER_ITEMS; }
 const RIGHT_TOOLS = ['banHammer', 'kickHammer', 'deathHammer', 'freezeHammer', 'ownerHammer', 'opPunch', 'knife', 'pistol', 'shotgun'], LEFT_TOOLS = ['freezeRay', 'telekinesis', 'noModsGun'];
-const HAMMER_WHY = { banHammer: 'BAN HAMMER', kickHammer: 'KICK HAMMER', deathHammer: 'DEATH HAMMER', freezeHammer: 'FREEZE HAMMER', ownerHammer: 'OWNER HAMMER' };
+const HAMMER_WHY = { banHammer: 'BAN HAMMER', kickHammer: 'KICK HAMMER', deathHammer: 'DEATH HAMMER', freezeHammer: 'FREEZE HAMMER', ownerHammer: 'OWNER HAMMER', fakeBanHammer: 'BAN HAMMER' };
 const LEFT_COLOUR = { freezeRay: 0x8ff0ff, telekinesis: 0x9b3dff, noModsGun: 0xff3b6b };   // the gauntlet and its beam
 const NOMODS = { on: false };   // your mod menu's been taken away (by the owner or a mod)
 const BADGE = { role: '' };   // a modeler's badge (no tools)
@@ -7974,7 +8011,7 @@ function ownerKick(r) {   // the KICK HAMMER: out of the game (they can come bac
   net.send({ t: 'ownerKick', id: r.id });
   sfxAt(pickOne(goreSounds('punch')), r.h.p, 1, 0.75, 0.85, 4, 40);
 }
-function hammerDown(r, kind) { if (kind === 'kickHammer' || kind === 'ownerHammer') ownerKick(r); else if (kind === 'deathHammer') ownerDeath(r); else if (kind === 'freezeHammer') { if (FTC.joined) ftSwing(r); else ownerFreezeHammer(r); } else ownerBan(r, HAMMER_WHY[kind]); }
+function hammerDown(r, kind) { if (kind === 'kickHammer' || kind === 'ownerHammer') ownerKick(r); else if (kind === 'fakeBanHammer') ownerFakeBan(r); else if (kind === 'deathHammer') ownerDeath(r); else if (kind === 'freezeHammer') { if (FTC.joined) ftSwing(r); else ownerFreezeHammer(r); } else ownerBan(r, HAMMER_WHY[kind]); }
 function ownerFreezeHammer(r) {   // the FREEZE HAMMER: freezes them, and the next hit lets them go
   if (clock.t - OWNER.swingAt < 0.6) return; OWNER.swingAt = clock.t;
   net.send({ t: 'ownerFreezeHammer', id: r.id }); sfxAt(pickOne(goreSounds('punch')), r.h.p, 1, 0.6, 0.7, 4, 40);
@@ -8420,8 +8457,9 @@ function onGunNet(m) {
 }
 
 const TR = { phase: 0, players: {}, you: '', queue: [], inGame: false, stand: null, standTried: false };   // (TRAITOR's gone: what still asks hears it's off)
-function toolsOn() { return OWNER.on || !!CARRY.kind || trollActive(); }   // the owner's tools, MOD MENU WARS' share of them, or one picked up
-function rightKinds() { if (OWNER.on) return RIGHT_TOOLS; const out = []; if (CARRY.kind && !isLeftKind(CARRY.kind)) out.push(CARRY.kind); if (trollActive()) out.push('pistol', 'shotgun'); return out; }
+function toolsOn() { return OWNER.on || BOOST.on || !!CARRY.kind || trollActive(); }   // the owner's tools, MOD MENU WARS' share of them, or one picked up
+function rightKinds() { if (OWNER.on) return RIGHT_TOOLS; const out = []; if (CARRY.kind && !isLeftKind(CARRY.kind)) out.push(CARRY.kind); if (BOOST.on) for (const k of ['fakeBanHammer', 'pistol', 'shotgun']) if (MOD[k]) out.push(k);
+  if (trollActive()) out.push('pistol', 'shotgun'); return out; }
 function leftKinds() { if (OWNER.on) return LEFT_TOOLS; const out = []; if (CARRY.kind && isLeftKind(CARRY.kind)) out.push(CARRY.kind); if (trollActive()) out.push('telekinesis', 'freezeRay'); return out; }
 function traitorPress() { ftPress(); }   // the pod's button is FREEZE TAG: join, or leave
 function onTraitor() { }
@@ -8636,6 +8674,11 @@ function morphMenu() {   // the MORPH page: one at a time (a new one switches th
 }
 function onGrant(m) {   // the owner gave you a tool, or took it back
   const k = m.kind;
+  if (k === 'booster') {
+    BOOST.on = !!m.on;
+    if (!BOOST.on) { MOD.fakeBanHammer = false; MOD.boosterTitle = false; if (!OWNER.on) { MOD.pistol = false; MOD.shotgun = false; } }
+    Toast.show(1, m.on ? 'BOOSTER MENU' : 'BOOSTER MENU TAKEN', '', false); if (ModMenu.open) ModMenu.draw(); return;
+  }
   if (k === 'cheese') {   // the owner pulled you into cheese (or let you go)
     MORPH.mine = m.on ? 'Cheesepulled' : null; ModMenu.apply(); net.send({ t: 'morph', k: MORPH.mine });
     Toast.show(1, m.on ? 'YOU ARE CHEESEPULLED' : 'YOU ARE YOU AGAIN', '', false); if (ModMenu.open) ModMenu.draw(); return;
@@ -12011,6 +12054,7 @@ function onNet(m) {
     case 'ftRound': onFtRound(); break;
     case 'ftEnd': onFtEnd(m); break;
     case 'kickSfx': playTaco(); break;
+    case 'fakeBan': onFakeBan(m); break;
     case 'smitten': onSmitten(m); break;
     case 'powers': onPowers(m); break;
     case 'troll': onTroll(m); break;
@@ -12163,7 +12207,7 @@ const mainLoop = (time, frame) => {
   for (const r of remotes.values()) { r.voice = levelOf(r.analyser); r.update(dt); }
   pt('remotes');
   updateTempMonke(dt);
-  syncGrinners(dt); updateMonkeys(dt); pt('grinner+monkey'); updateMonsters(dt); pt('monsters'); updateHolds(dt, xr); updateGore(dt); updateScreenBlood(dt); pt('gore'); updateV46(dt, xr); ownerHammerStep(); ftSignStep(); powersStep(); caveStep(dt, xr); machinesStep(dt, xr); drawSafeZones(); updateDiscordAsk(dt); updateMorphs(dt); pt('v46');
+  syncGrinners(dt); updateMonkeys(dt); pt('grinner+monkey'); updateMonsters(dt); pt('monsters'); updateHolds(dt, xr); updateGore(dt); updateScreenBlood(dt); pt('gore'); updateV46(dt, xr); ownerHammerStep(); ftSignStep(); fakeBanStep(); powersStep(); caveStep(dt, xr); machinesStep(dt, xr); drawSafeZones(); updateDiscordAsk(dt); updateMorphs(dt); pt('v46');
   updateListener();
   sendState(dt);
   pt('net');
