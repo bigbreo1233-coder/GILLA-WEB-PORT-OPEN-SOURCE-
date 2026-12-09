@@ -3952,7 +3952,7 @@ const ModMenu = {
     if (worn('OpMenu') || worn('OPMenu')) out.push({ title: 'OP MODS', items: [['Fly', 'fly'], ['Fast Fly', 'fastFly'], ...((monsterSpaceActive() || modes.monster.phase === 1) ? [] : [['Noclip', 'noclip']]), ['ESP', 'esp'], ['Speed Boost', 'speed'], ['Super Jump', 'superJump'], ['Platforms (P)', 'platforms'], ['Long Arms', 'longArms'], ['Low Gravity', 'lowGrav'], ['No Gravity', 'noGrav'], ['Hover', 'hover'], ['Upside Down Gravity', 'upside'], ['Air Dash (F)', 'airDash'], ['RGB', 'rgb']] });
     try { if (TROLL.on && worn('TrollMenu')) out.push({ title: 'ULTIMATE TROLL', items: TROLL_ITEMS }); } catch { }   // (paid: the server says who has it)
     if (worn('SizeMenu')) out.push({ title: 'SIZE', items: [0.25, 0.5, 1, 1.5, 2].map(s => [s + 'x Size', 'size', s]) });
-    if (BOOST.on) out.push({ title: 'BOOSTER', pink: true, items: BOOSTER_ITEMS });
+    if (BOOST.on || OWNER.on) out.push({ title: 'BOOSTER', pink: true, items: BOOSTER_ITEMS });   // the owner has the booster menu too
     return out;
   },
   menuList() {   // each mod menu on its own: the staff menu, OP, troll, size, booster
