@@ -8458,7 +8458,7 @@ function onGunNet(m) {
 
 const TR = { phase: 0, players: {}, you: '', queue: [], inGame: false, stand: null, standTried: false };   // (TRAITOR's gone: what still asks hears it's off)
 function toolsOn() { return OWNER.on || BOOST.on || !!CARRY.kind || trollActive(); }   // the owner's tools, MOD MENU WARS' share of them, or one picked up
-function rightKinds() { if (OWNER.on) return RIGHT_TOOLS; const out = []; if (CARRY.kind && !isLeftKind(CARRY.kind)) out.push(CARRY.kind); if (BOOST.on) for (const k of ['fakeBanHammer', 'pistol', 'shotgun']) if (MOD[k]) out.push(k);
+function rightKinds() { if (OWNER.on) return [...RIGHT_TOOLS, 'fakeBanHammer'];   // (the fake ban hammer is on the booster page, so it's not in RIGHT_TOOLS) const out = []; if (CARRY.kind && !isLeftKind(CARRY.kind)) out.push(CARRY.kind); if (BOOST.on) for (const k of ['fakeBanHammer', 'pistol', 'shotgun']) if (MOD[k]) out.push(k);
   if (trollActive()) out.push('pistol', 'shotgun'); return out; }
 function leftKinds() { if (OWNER.on) return LEFT_TOOLS; const out = []; if (CARRY.kind && isLeftKind(CARRY.kind)) out.push(CARRY.kind); if (trollActive()) out.push('telekinesis', 'freezeRay'); return out; }
 function traitorPress() { ftPress(); }   // the pod's button is FREEZE TAG: join, or leave
@@ -12326,7 +12326,7 @@ function updateMicButton(blocked) {
   if (blocked) { b.className = 'pbtn mic blocked'; $('micText').textContent = 'MIC BLOCKED - TRY AGAIN'; return; }
   b.className = 'pbtn mic' + (micStream && !micMuted ? ' on' : '');
   meter.hidden = !micStream;
-  $('micText').textContent = !micStream ? 'MIC ON' : micMuted ? 'MIC MUTED' : 'MIC IS ON';
+  $('micText').textContent = !micStream ? 'Press to turn on your mic' : micMuted ? 'MIC MUTED' : 'MIC IS ON';
 }
 $('micBtn').addEventListener('click', async () => {
   audio.resume();
